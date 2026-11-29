@@ -52,9 +52,11 @@ export const styles = `
 /* The turnTail slot's display: contents anchor puts its entries in the footer's flex column.
    Move the note past the action row and use visual order for the footer's focus groups. */
 @supports (reading-flow: flex-visual) {
-  [data-slot="conversation.chat.node"] > :has(> [data-slot="conversation.chat.turnTail"]:not(:last-child) > .dsh-cn-note) {
+  [data-slot="conversation.chat.node"] > :has(> [data-slot="conversation.chat.turnTail"]:not(:last-child) > .dsh-cn-note),
+  [data-slot="conversation.chat.node"] > :has(> [data-slot="conversation.chat.turnTail"]:not(:last-child) > [data-slot-item] > .dsh-cn-note) {
     reading-flow: flex-visual;
     & > [data-slot="conversation.chat.turnTail"] > .dsh-cn-note { order: 1; }
+    & > [data-slot="conversation.chat.turnTail"] > [data-slot-item] > .dsh-cn-note { order: 1; }
   }
 }
 .dsh-cn-note {
