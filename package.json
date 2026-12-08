@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-session-caesura",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "license": "MIT",
   "description": "Save a private closing note at the end of a conversation to record your progress or what you learned without continuing the conversation.",
   "type": "module",
@@ -36,7 +36,7 @@
     "docs/dsh-ui-MIT.txt"
   ],
   "engines": {
-    "dsh": ">=0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "dsh": {
     "bundle": {
