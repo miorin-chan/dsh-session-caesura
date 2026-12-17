@@ -41,7 +41,9 @@ test('registers localized slots and keeps the rest active for the current saved 
     const dictionaries = new Map()
     const componentEffects = []
     const state = []
+    const refs = []
     let hookIndex = 0
+    let refIndex = 0
     const cardElement = { querySelector: () => null }
     const marker = { closest: () => cardElement }
     const react = {
@@ -51,7 +53,11 @@ test('registers localized slots and keeps the rest active for the current saved 
       useMemo: create => create(),
       useEffect: install => { if (componentEffects.length === 0) componentEffects.push(install()) },
       useLayoutEffect: install => install(),
-      useRef: <T>(current: T) => ({ current: current ?? marker }),
+      useRef: <T>(current: T) => {
+        const index = refIndex++
+        if (!(index in refs)) refs[index] = { current: current ?? marker }
+        return refs[index]
+      },
       useState(initial) {
         const index = hookIndex++
         if (!(index in state)) state[index] = initial
@@ -76,13 +82,21 @@ test('registers localized slots and keeps the rest active for the current saved 
     const binding = { sessionId: 'session', ctx: {}, session: { getSnapshot: () => openSession } }
     const submissions = []
     let submission: Promise<{ kind: string }>
+    let currentDraft = draft
+    const composerInput = {
+      get draftSnapshot() { return { text: currentDraft.draft, references: [] } },
+      state: { getSnapshot: () => ({ ...currentDraft, queue: [] }) },
+      setDraft: (text: string) => { currentDraft = { ...empty, draft: text } },
+      removeAttachment: () => {},
+    }
     plugin.apply({
       effect: install => effects.push(install()),
       get: () => undefined,
       sessions: { binding: () => binding },
       conversation: {
         blocks: { storeFor: () => ({ subscribe: () => {}, getSnapshot: () => undefined }) },
-        input: { for: () => ({ draftSnapshot: empty, state: { getSnapshot: () => empty } }) },
+        input: { for: () => composerInput },
+        resolveDraftAttachments: () => [],
         sendSession: (_session, text, attachments, mode) => {
           submissions.push({ text, attachments, mode })
           return submission
@@ -115,12 +129,13 @@ test('registers localized slots and keeps the rest active for the current saved 
 
     const composer = entries.get('conversation.input.right').component
     let running = false
-    let currentDraft = draft
     function renderComposer(sessionId = 'session') {
       const render = () => {
         hookIndex = 0
+        refIndex = 0
         return composer({
           sessionId, t: key => key,
+          inputActions: { persistDraft: () => {} },
           useChat: select => select({ timeline: { turnOrder: ['turn'], turns: new Map([['turn', { end: { seq: 42 } }]]) } }),
           useSession: select => select({ openState: 'open', running, pendingSubmissions: [], subagent: null }),
           useAccess: () => true,
@@ -131,10 +146,31 @@ test('registers localized slots and keeps the rest active for the current saved 
       render()
       return render().props.children[1].props.children[0] || null
     }
-    function key(type: 'keydown' | 'keyup', init: KeyboardEventInit = {}) {
-      const event = Object.assign(new Event(type, { cancelable: true }), { key: '', metaKey: false, ctrlKey: false }, init)
+    function key(type: 'keydown' | 'keyup', init: KeyboardEventInit & { altGraph?: boolean } = {}) {
+      const { altGraph = false, ...rest } = init
+      const event = Object.assign(new Event(type, { cancelable: true }), {
+        key: '', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+        getModifierState: (name: string) => name === 'AltGraph' && altGraph,
+      }, rest)
       assert.equal(window.dispatchEvent(event), true)
     }
+    function pointer(type: 'pointermove' | 'pointerdown' | 'mousedown', init: MouseEventInit & { altGraph?: boolean } = {}) {
+      const { altGraph = false, ...rest } = init
+      const event = Object.assign(new Event(type, { cancelable: true }), {
+        metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+        getModifierState: (name: string) => name === 'AltGraph' && altGraph,
+      }, rest)
+      assert.equal(window.dispatchEvent(event), true)
+    }
+    function clickEvent(init: MouseEventInit & { detail?: number; altGraph?: boolean } = {}) {
+      const { altGraph = false, ...rest } = init
+      return {
+        detail: 1, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+        getModifierState: (name: string) => name === 'AltGraph' && altGraph,
+        ...rest,
+      }
+    }
+    const tick = () => new Promise(resolve => setImmediate(resolve))
     const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
     try {
       for (const [platform, desktop, mac] of [
@@ -150,10 +186,23 @@ test('registers localized slots and keeps the rest active for the current saved 
         assert.equal(renderComposer(), null)
         key('keydown', { key: mod })
         assert.equal(renderComposer()?.props['data-dsh-session-caesura-save'], '')
-        key('keyup', { key: mod })
+        key('keyup', { key: mod, [primary]: true })
         assert.equal(renderComposer(), null)
         key('keydown', { key: 'a', [primary]: true })
         assert.equal(renderComposer()?.props['data-dsh-session-caesura-save'], '')
+        for (const chord of [
+          { key: other, [primary]: true },
+          { key: 'Shift', [primary]: true },
+          { key: 'Alt', [primary]: true },
+          { key: 'AltGraph', [primary]: true },
+          { key: 'x', [primary]: true, altGraph: true },
+        ]) {
+          key('keydown', { key: mod })
+          assert.ok(renderComposer())
+          key('keydown', chord)
+          assert.equal(renderComposer(), null)
+        }
+        key('keydown', { key: 'a', [primary]: true })
         for (const ineligible of [empty, { ...draft, phase: 'sending' }]) {
           currentDraft = ineligible
           assert.equal(renderComposer(), null)
@@ -164,19 +213,59 @@ test('registers localized slots and keeps the rest active for the current saved 
         running = false
         key('keyup')
         assert.equal(renderComposer(), null)
-        for (const [target, event] of [[window, 'blur'], [document, 'visibilitychange']]) {
+        for (const type of ['pointermove', 'pointerdown', 'mousedown'] as const) {
+          pointer(type, { [primary]: true })
+          assert.equal(renderComposer(), null)
+          key('keydown', { key: mod })
+          assert.ok(renderComposer())
+          pointer(type, { [primary]: true })
+          assert.ok(renderComposer())
+          pointer(type, { [primary]: false })
+          assert.equal(renderComposer(), null)
+          key('keydown', { key: mod })
+          pointer(type, { [primary]: true, shiftKey: true })
+          assert.equal(renderComposer(), null)
+        }
+        for (const [target, event] of [[window, 'blur'], [window, 'focus'], [document, 'visibilitychange']]) {
           key('keydown', { [primary]: true })
           assert.ok(renderComposer())
           target.dispatchEvent(new Event(event))
           assert.equal(renderComposer(), null)
         }
+        // A stale button click without the primary modifier must neither save nor jam future key presses.
+        key('keydown', { key: mod })
+        const staleButton = renderComposer()
+        assert.ok(staleButton)
+        staleButton.props.onClick(clickEvent({ [primary]: false }))
+        await tick()
+        assert.equal(window.localStorage.getItem(keyOf('session')), null)
+        assert.equal(renderComposer(), null)
+        key('keydown', { key: mod })
+        const validButton = renderComposer()
+        assert.ok(validButton)
+        validButton.props.onClick(clickEvent({ [primary]: true, shiftKey: true }))
+        await tick()
+        assert.equal(window.localStorage.getItem(keyOf('session')), null)
+        assert.equal(renderComposer(), null)
+        key('keydown', { key: mod })
+        renderComposer().props.onClick(clickEvent({ [primary]: true }))
+        await tick()
+        assert.equal(JSON.parse(window.localStorage.getItem(keyOf('session'))).text, draft.draft)
+        window.localStorage.removeItem(keyOf('session'))
+        currentDraft = draft
+        key('keyup', { key: mod })
         componentEffects.pop()()
         key('keydown', { [primary]: true })
         assert.equal(state[2], false)
       }
       window.localStorage.setItem(keyOf('session'), JSON.stringify({ endSeq: 42, text: 'Previously saved' }))
-      assert.equal(renderComposer().props['aria-label'], 'append')
-      assert.equal(renderComposer().props.disabled, false)
+      const appendButton = renderComposer()
+      assert.equal(appendButton.props['aria-label'], 'append')
+      assert.equal(appendButton.props.disabled, false)
+      appendButton.props.onClick(clickEvent({ metaKey: false, ctrlKey: false }))
+      await tick()
+      assert.equal(JSON.parse(window.localStorage.getItem(keyOf('session'))).text, `Previously saved\n\n${draft.draft}`)
+      currentDraft = draft
       assert.equal(renderComposer('another-session'), null)
       currentDraft = empty
       assert.equal(renderComposer().props.disabled, true)
@@ -202,10 +291,13 @@ test('registers localized slots and keeps the rest active for the current saved 
     function renderCard() {
       const sendable = renderTail(tailProps)
       hookIndex = 0
+      refIndex = 0
       const card = sendable.type(sendable.props)
       return card.type(card.props)
     }
     state.length = 0
+    refs.length = 0
+    currentDraft = empty
     const section = renderCard()
     const [, stack, actions] = section.props.children
     const bubble = stack.props.children[1]
@@ -227,7 +319,6 @@ test('registers localized slots and keeps the rest active for the current saved 
       inert: false, dataset: {}, ownerDocument: { activeElement: null }, querySelectorAll: () => [],
       animate() { animations++; return { finished: motion.promise } },
     }
-    const tick = () => new Promise(resolve => setImmediate(resolve))
     const result = Promise.withResolvers<{ kind: string }>()
     submission = result.promise
     section.ref.current = element

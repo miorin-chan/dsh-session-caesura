@@ -20,12 +20,55 @@ const composerEditor = '[data-composer-input][contenteditable="true"]'
 const highlightedCandidate = '[data-trigger-menu] [role="listbox"][aria-activedescendant]'
 const hiddenRegion = '[hidden], [inert]'
 
-export function primaryModifier(event: Pick<globalThis.KeyboardEvent, 'type' | 'key' | 'metaKey' | 'ctrlKey'>): boolean {
+export type ModifierEvent = Pick<globalThis.KeyboardEvent | globalThis.MouseEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'> & {
+  readonly type?: string
+  readonly key?: string
+  getModifierState?(keyArg: string): boolean
+}
+
+export function primaryModifier(event: ModifierEvent): boolean {
   const desktop = document.documentElement.dataset.platform
   const mac = desktop === undefined ? /mac|iphone|ipad/iu.test(navigator.platform) : isDarwinDesktop()
-  const key = mac ? 'Meta' : 'Control'
-  // The modifier's own keydown can arrive without its modifier bit set.
-  return (event.type === 'keydown' && event.key === key) || (mac ? event.metaKey : event.ctrlKey)
+  // A modifier key's own keydown can omit its flag, and keyup can retain it on some inputs.
+  const keyState = (key: string, flag: boolean) => (event.key === key ? event.type === 'keydown' : flag)
+  const meta = keyState('Meta', event.metaKey)
+  const ctrl = keyState('Control', event.ctrlKey)
+  const alt = keyState('Alt', event.altKey)
+  const shift = keyState('Shift', event.shiftKey)
+  const altGraph = event.key === 'AltGraph' ? event.type === 'keydown' : event.getModifierState?.('AltGraph') === true
+  return (mac ? meta && !ctrl : ctrl && !meta) && !alt && !shift && !altGraph
+}
+
+export function observePrimaryModifier(onChange: (held: boolean) => void) {
+  let held = false
+  const set = (next: boolean) => {
+    if (held === next) return
+    held = next
+    onChange(next)
+  }
+  const onKey = (event: globalThis.KeyboardEvent) => set(primaryModifier(event))
+  // Reconcile stuck modifier state (e.g. OS hotkey swallowed keyup without blurring) on pointer input.
+  const onPointer = (event: MouseEvent) => {
+    if (held && !primaryModifier(event)) set(false)
+  }
+  const reset = () => set(false)
+  const controller = new AbortController()
+  const { signal } = controller
+  window.addEventListener('keydown', onKey, { capture: true, passive: true, signal })
+  window.addEventListener('keyup', onKey, { capture: true, passive: true, signal })
+  window.addEventListener('pointermove', onPointer, { capture: true, passive: true, signal })
+  window.addEventListener('pointerdown', onPointer, { capture: true, passive: true, signal })
+  window.addEventListener('mousedown', onPointer, { capture: true, passive: true, signal })
+  window.addEventListener('blur', reset, { signal })
+  window.addEventListener('focus', reset, { signal })
+  document.addEventListener('visibilitychange', reset, { signal })
+  return {
+    reset,
+    dispose() {
+      controller.abort()
+      held = false
+    },
+  }
 }
 
 export function ComposerKeyboardFrame({ children }: PropsWithChildren) {

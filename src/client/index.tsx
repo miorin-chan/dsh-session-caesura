@@ -15,7 +15,7 @@ import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-
 import { canSaveDraft, createNoteStore, emptyComposer, hasDraft, sameDraft, type ClosingNote } from '../lib/notes.js'
 import { beginNoteExit, NoteAction, NoteTime, RestIcon, UndoIcon, styles, useNoteCopy } from './appearance.js'
 import { composerOpen, resolveComposer, restoreDraft, sendNote, withNoteLock } from './composer.js'
-import { ComposerKeyboardFrame, primaryModifier, useComposerSaveAnchor } from './keyboard.js'
+import { ComposerKeyboardFrame, observePrimaryModifier, primaryModifier, useComposerSaveAnchor } from './keyboard.js'
 import { removeMedia, requireMedia, storeMedia } from './media.js'
 import { NoteMedia } from './note-media.js'
 import { labels } from './labels.js'
@@ -94,7 +94,7 @@ export function apply(ctx: Context): void {
       const [saving, setSaving] = useState<string | null>(null)
       const active = useRef(false)
       const [feedback, setFeedback] = useState<{ sessionId: string; failedDraft?: InputState } | null>(null)
-      const modHeld = useModHeld()
+      const [modHeld, resetModHeld] = useModHeld()
       const available = targetSeq !== undefined && ready && !blocked && allowed && canSaveDraft(input)
         && (append || (!running && input.queue.length === 0))
       const save = useCallback(() => {
@@ -147,6 +147,10 @@ export function apply(ctx: Context): void {
             data-append={append || undefined} disabled={!available || saving === sessionId} aria-busy={saving === sessionId || undefined}
             aria-label={label} title={label} onMouseDown={event => event.preventDefault()} onClick={event => {
               if (card.querySelector('[data-composer-composing]') !== null) return
+              if (!append && event.detail > 0 && !primaryModifier(event)) {
+                resetModHeld()
+                return
+              }
               if (event.detail === 0) card.querySelector<HTMLElement>('[data-composer-input]')?.focus()
               save()
             }}><RestIcon size={24} /></button>}
@@ -230,20 +234,18 @@ export function apply(ctx: Context): void {
   }, `${namespace}: composer and turn tail`)
 }
 
-function useModHeld(): boolean {
+function useModHeld(): readonly [boolean, () => void] {
   const [held, setHeld] = useState(false)
+  const resetRef = useRef(() => setHeld(false))
   useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    const update = (event: KeyboardEvent) => setHeld(primaryModifier(event))
-    const reset = () => setHeld(false)
-    window.addEventListener('keydown', update, { capture: true, passive: true, signal })
-    window.addEventListener('keyup', update, { capture: true, passive: true, signal })
-    window.addEventListener('blur', reset, { signal })
-    document.addEventListener('visibilitychange', reset, { signal })
-    return () => controller.abort()
+    const observer = observePrimaryModifier(setHeld)
+    resetRef.current = observer.reset
+    return () => {
+      observer.dispose()
+      resetRef.current = () => setHeld(false)
+    }
   }, [])
-  return held
+  return [held, useCallback(() => resetRef.current(), [])] as const
 }
 
 function NoteCard({ text, t, canSend, error, time, media, onRewind, onSend }: {
