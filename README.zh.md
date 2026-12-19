@@ -18,6 +18,6 @@
 回合末尾已保存的两段私人结语卡片（带时间戳与 **复制**、**回退**、**发送** 操作）以及输入框右下角常驻的 `𝄽` 休止符按钮。
 
 <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png"> <img
-width="630" alt="对话末尾已保存的结语笔记卡片与输入框常驻休止符按钮" src="docs/assets/screenshots/main-light.png"> </picture>
+width="681" alt="对话末尾已保存的结语笔记卡片与输入框常驻休止符按钮" src="docs/assets/screenshots/main-light.png"> </picture>
 
 [项目文档](docs/README.md)

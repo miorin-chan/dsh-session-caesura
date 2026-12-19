@@ -20,7 +20,7 @@ A saved two-paragraph closing note at turn end with **Copy**, **Rewind**, and **
 and the persistent `𝄽` rest button in the composer, in the document's interface language.
 
 <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-en-dark.png">
-<img width="630" alt="Saved closing note card at turn end with the persistent rest button in the composer"
+<img width="681" alt="Saved closing note card at turn end with the persistent rest button in the composer"
 src="docs/assets/screenshots/main-en-light.png"> </picture>
 
 [Project documentation](docs/README.md)
