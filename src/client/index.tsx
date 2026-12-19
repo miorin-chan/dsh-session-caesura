@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createPortal } from 'react-dom'
 // DSH 0.2.2-rc.5 shares these exports from @deepseek-ai/dsh-client-ui-primitives src/index.ts.
 import {
-  IconCheckOutlineRegular, IconCopyOutlineRegular, IconSendOutlineRegular, UserMessageBubble,
+  IconCheckOutlineRegular, IconCopyOutlineRegular, IconSendOutlineRegular, Tooltip, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -19,6 +19,7 @@ import { ComposerKeyboardFrame, observePrimaryModifier, primaryModifier, useComp
 import { removeMedia, requireMedia, storeMedia } from './media.js'
 import { NoteMedia } from './note-media.js'
 import { labels } from './labels.js'
+import { useRestTooltipHandoff } from './tooltip.js'
 
 const namespace = 'dsh-session-caesura'
 const frameSlot = 'conversation.hero.frame'
@@ -137,23 +138,30 @@ export function apply(ctx: Context): void {
       const nativeAction = running ? blocked || !hasDraft(input) : canContinue && !hasDraft(input) && input.queue.length === 0
       const showRest = append ? allowed && !nativeAction && input.phase !== 'sending' : available && modHeld
       const { anchor, card } = useComposerSaveAnchor(append, append ? showRest : available, save)
+      const restButton = useRef<HTMLButtonElement>(null)
       const currentFeedback = feedback?.sessionId === sessionId ? feedback : null
       const saveFailed = currentFeedback?.failedDraft !== undefined && sameDraft(currentFeedback.failedDraft, input)
       const label = t(append ? 'append' : 'save')
+      const restDisabled = !available || saving === sessionId
+      const restTooltip = useRestTooltipHandoff({ card, anchor, restButton, showRest, restDisabled, append, label })
       return <>
         <span ref={anchor} data-dsh-cn-anchor="" hidden />
         {card !== null && createPortal(<>
-          {showRest && <button type="button" className="dsh-cn-save" data-dsh-session-caesura-save=""
-            data-append={append || undefined} disabled={!available || saving === sessionId} aria-busy={saving === sessionId || undefined}
-            aria-label={label} title={label} onMouseDown={event => event.preventDefault()} onClick={event => {
-              if (card.querySelector('[data-composer-composing]') !== null) return
-              if (!append && event.detail > 0 && !primaryModifier(event)) {
-                resetModHeld()
-                return
-              }
-              if (event.detail === 0) card.querySelector<HTMLElement>('[data-composer-input]')?.focus()
-              save()
-            }}><RestIcon size={24} /></button>}
+          {showRest && <Tooltip label={label} side="top" delayMs={restTooltip.delayMs} disabled={restDisabled} portal>
+            <button ref={restButton} type="button" className="dsh-cn-save" data-dsh-session-caesura-save=""
+              data-append={append || undefined} disabled={restDisabled} aria-busy={saving === sessionId || undefined}
+              aria-label={label} onPointerEnter={restTooltip.onPointerEnter} onPointerLeave={restTooltip.onPointerLeave}
+              onMouseDown={event => event.preventDefault()} onClick={event => {
+                restTooltip.onActivate()
+                if (card.querySelector('[data-composer-composing]') !== null) return
+                if (!append && event.detail > 0 && !primaryModifier(event)) {
+                  resetModHeld()
+                  return
+                }
+                if (event.detail === 0) card.querySelector<HTMLElement>('[data-composer-input]')?.focus()
+                save()
+              }}><RestIcon size={24} /></button>
+          </Tooltip>}
           {saveFailed && <span role="alert" className="dsh-cn-save-error">{t('saveFailed')}</span>}
           <span role="status" className="dsh-cn-sr">{currentFeedback !== null && currentFeedback.failedDraft === undefined ? t('saved') : ''}</span>
         </>, card)}

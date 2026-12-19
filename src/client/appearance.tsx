@@ -3,6 +3,7 @@ import { Tooltip, writeClipboard, type TooltipSide } from '@deepseek-ai/dsh-clie
 import {
   formatMessageClock, msUntilNextLocalMidnight, startOfLocalDay, type ClockTranslate,
 } from '../lib/clock.js'
+import { NATIVE_TIP_HIDDEN, NATIVE_TIP_LABEL } from './tooltip.js'
 
 function useCalendarDay(): number {
   const [day, setDay] = useState(() => startOfLocalDay(Date.now()))
@@ -122,6 +123,12 @@ export const styles = `
 @media (hover: hover) {
   .dsh-cn-save:enabled:hover { color: var(--dsw-alias-label-primary); }
 }
+[role="tooltip"][${NATIVE_TIP_LABEL}] > span:first-child { display: none; }
+[role="tooltip"][${NATIVE_TIP_LABEL}]::after {
+  content: attr(${NATIVE_TIP_LABEL});
+  min-width: 0;
+}
+[role="tooltip"][${NATIVE_TIP_HIDDEN}] { display: none; }
 .dsh-cn-status { color: var(--dsw-alias-state-error-primary); font-size: 12px; }
 `
 
