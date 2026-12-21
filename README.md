@@ -14,8 +14,8 @@ Save a private closing note at the end of a conversation to record progress or t
 - Use **Copy**, **Rewind** (restores to an empty composer for editing), or **Send** (submits as a message,
   including leading slash text) beside the saved timestamp.
 
-Requires DeepSeek Harness `0.2.2-rc.5`. Enable **Caesura · Closing note** in **Session Modular Improvement Plan**,
-or run `pnpm install` in this directory and select it in **Plugins → Add plugin**.
+Enable **Caesura · Closing note** in **Session Modular Improvement Plan**, or run `pnpm install` in this directory
+and select it in **Plugins → Add plugin**.
 
 ## Screenshots
 
