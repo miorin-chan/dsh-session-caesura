@@ -4,6 +4,10 @@ const en = {
   copyFailed: 'Could not copy', copied: 'Copied', send: 'Send', rewind: 'Rewind to composer',
   rewindFailed: 'The note could not be fully moved back.', emptyDraft: 'This action needs an available, empty composer',
   sendFailed: 'Could not send the closing note.', attachment: 'Attachment', attachmentUnavailable: 'Attachment unavailable',
+  commandLabel: 'Save as closing note',
+  commandDescription: 'Save the entered text as a closing note at the end of this conversation without sending it to the model',
+  commandEmpty: 'Enter something in the composer first',
+  commandUnavailable: 'This conversation cannot save a closing note right now',
 }
 
 export const labels: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru', typeof en> = {
@@ -14,6 +18,10 @@ export const labels: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     copied: '已复制', send: '发送', rewind: '回退到输入框',
     rewindFailed: '未能完整移回结语', emptyDraft: '输入框可用且为空时可操作',
     sendFailed: '无法发送结语笔记', attachment: '附件', attachmentUnavailable: '附件不可用',
+    commandLabel: '保存为结语笔记',
+    commandDescription: '把已输入文本存为对话末尾的结语笔记，不发送给模型',
+    commandEmpty: '请先在输入框输入内容',
+    commandUnavailable: '当前无法保存结语笔记',
   },
   ja: {
     title: '締めくくりメモ', save: '締めくくりメモとして保存', append: '締めくくりメモに追記', saved: '締めくくりメモを保存しました',
@@ -21,6 +29,10 @@ export const labels: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     copied: 'コピーしました', send: '送信', rewind: '入力欄に戻す',
     rewindFailed: 'メモを完全に戻せませんでした', emptyDraft: '入力欄が使用可能で空の場合に操作できます',
     sendFailed: '締めくくりメモを送信できませんでした', attachment: '添付ファイル', attachmentUnavailable: '添付ファイルを利用できません',
+    commandLabel: '締めくくりメモとして保存',
+    commandDescription: '入力したテキストを会話の最後に締めくくりメモとして保存し、モデルには送りません',
+    commandEmpty: '先に入力欄へ内容を入力してください',
+    commandUnavailable: '現在この会話には締めくくりメモを保存できません',
   },
   de: {
     title: 'Abschlussnotiz', save: 'Als Abschlussnotiz speichern', append: 'An Abschlussnotiz anhängen', saved: 'Abschlussnotiz gespeichert',
@@ -28,6 +40,10 @@ export const labels: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     copyFailed: 'Kopieren fehlgeschlagen', copied: 'Kopiert', send: 'Senden', rewind: 'Zurück ins Eingabefeld',
     rewindFailed: 'Die Notiz konnte nicht vollständig zurückgeholt werden.', emptyDraft: 'Das Eingabefeld muss verfügbar und leer sein',
     sendFailed: 'Die Abschlussnotiz konnte nicht gesendet werden.', attachment: 'Anhang', attachmentUnavailable: 'Anhang nicht verfügbar',
+    commandLabel: 'Als Abschlussnotiz speichern',
+    commandDescription: 'Den eingegebenen Text als Abschlussnotiz am Ende dieser Unterhaltung speichern, ohne ihn an das Modell zu senden',
+    commandEmpty: 'Gib zuerst etwas im Eingabefeld ein',
+    commandUnavailable: 'In dieser Unterhaltung kann gerade keine Abschlussnotiz gespeichert werden',
   },
   es: {
     title: 'Nota de cierre', save: 'Guardar como nota de cierre', append: 'Añadir a la nota de cierre', saved: 'Nota de cierre guardada',
@@ -35,6 +51,10 @@ export const labels: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     copyFailed: 'No se pudo copiar', copied: 'Copiado', send: 'Enviar', rewind: 'Volver al campo de texto',
     rewindFailed: 'No se pudo mover por completo la nota.', emptyDraft: 'El campo de texto debe estar disponible y vacío',
     sendFailed: 'No se pudo enviar la nota de cierre.', attachment: 'Adjunto', attachmentUnavailable: 'Adjunto no disponible',
+    commandLabel: 'Guardar como nota de cierre',
+    commandDescription: 'Guardar el texto escrito como nota de cierre al final de esta conversación sin enviarlo al modelo',
+    commandEmpty: 'Escribe primero algo en el campo de texto',
+    commandUnavailable: 'Ahora mismo esta conversación no puede guardar una nota de cierre',
   },
   fr: {
     title: 'Note de fin', save: 'Enregistrer comme note de fin', append: 'Ajouter à la note de fin', saved: 'Note de fin enregistrée',
@@ -42,6 +62,10 @@ export const labels: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     copyFailed: 'Échec de la copie', copied: 'Copié', send: 'Envoyer', rewind: 'Renvoyer dans le champ de saisie',
     rewindFailed: 'La note n’a pas pu être déplacée entièrement.', emptyDraft: 'Le champ de saisie doit être disponible et vide',
     sendFailed: 'Impossible d’envoyer la note de fin.', attachment: 'Pièce jointe', attachmentUnavailable: 'Pièce jointe indisponible',
+    commandLabel: 'Enregistrer comme note de fin',
+    commandDescription: 'Enregistrer le texte saisi comme note de fin à la fin de cette conversation sans l’envoyer au modèle',
+    commandEmpty: 'Saisissez d’abord du texte dans le champ',
+    commandUnavailable: 'Cette conversation ne peut pas enregistrer de note de fin pour le moment',
   },
   pt: {
     title: 'Nota de encerramento', save: 'Salvar como nota de encerramento', append: 'Acrescentar à nota de encerramento', saved: 'Nota de encerramento salva',
@@ -49,6 +73,10 @@ export const labels: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     copyFailed: 'Não foi possível copiar', copied: 'Copiado', send: 'Enviar', rewind: 'Voltar ao campo de texto',
     rewindFailed: 'Não foi possível mover toda a nota.', emptyDraft: 'O campo de texto deve estar disponível e vazio',
     sendFailed: 'Não foi possível enviar a nota de encerramento.', attachment: 'Anexo', attachmentUnavailable: 'Anexo indisponível',
+    commandLabel: 'Salvar como nota de encerramento',
+    commandDescription: 'Salvar o texto digitado como nota de encerramento ao final desta conversa sem enviá-lo ao modelo',
+    commandEmpty: 'Digite algo no campo de texto primeiro',
+    commandUnavailable: 'No momento, esta conversa não pode salvar uma nota de encerramento',
   },
   ru: {
     title: 'Заключительная заметка', save: 'Сохранить как заключительную заметку', append: 'Дополнить заключительную заметку', saved: 'Заключительная заметка сохранена',
@@ -56,5 +84,9 @@ export const labels: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     copyFailed: 'Не удалось скопировать', copied: 'Скопировано', send: 'Отправить', rewind: 'Вернуть в поле ввода',
     rewindFailed: 'Не удалось полностью перенести заметку.', emptyDraft: 'Поле ввода должно быть доступно и пусто',
     sendFailed: 'Не удалось отправить заключительную заметку.', attachment: 'Вложение', attachmentUnavailable: 'Вложение недоступно',
+    commandLabel: 'Сохранить как заключительную заметку',
+    commandDescription: 'Сохранить введённый текст как заключительную заметку в конце этого разговора, не отправляя его модели',
+    commandEmpty: 'Сначала введите текст в поле ввода',
+    commandUnavailable: 'Сейчас в этом разговоре нельзя сохранить заключительную заметку',
   },
 }

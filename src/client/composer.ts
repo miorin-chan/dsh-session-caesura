@@ -99,9 +99,11 @@ type SessionId = SessionSnapshot['sessionId']
 // The 0.2.2-rc.5 slot props expose the clipboard projection and runtime ids.
 // Read and restore the semantic document through the same SessionInputShell
 // used by native workspace transfer. No editor, upload, or submission override.
-interface SemanticInput extends SessionInput {
+export interface SemanticInput extends SessionInput {
   readonly draftSnapshot: DraftSnapshot
   setDraft(draft: DraftInput): void
+  /** Flush the semantic draft through the mounted composer's persistence writer. */
+  persistCurrentDraft?(): void
 }
 
 export function resolveComposer(ctx: Context, sessionId: SessionId) {

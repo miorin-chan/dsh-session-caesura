@@ -8,6 +8,9 @@ Save a private closing note at the end of a conversation to record progress or t
   or press `Mod+Enter` to save the first closing note.
 - Once a note exists, `𝄽` stays at the send slot so clicking it or pressing `Enter` appends your draft (preserving text,
   `@` mentions, quotes, and files in this browser).
+- You can also type `/closing-note` at the end of the input to save or append a closing note:
+  press `Enter` directly after the text, or separate it with a space or punctuation and pick it from the slash menu.
+  It is never sent to the model.
 - Use **Copy**, **Rewind** (restores to an empty composer for editing), or **Send** (submits as a message,
   including leading slash text) beside the saved timestamp.
 

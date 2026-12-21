@@ -112,10 +112,7 @@ test('registers localized slots and keeps the rest active for the current saved 
         },
       },
       locale: {
-        bind: name => {
-          assert.equal(name, 'chat')
-          return key => key
-        },
+        bind: _name => key => key,
         register: (name, labels) => {
           dictionaries.set(name, labels)
           return () => dictionaries.delete(name)

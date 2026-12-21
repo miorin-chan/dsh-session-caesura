@@ -33,6 +33,30 @@ export function sameDraft(a: InputState, b: InputState): boolean {
     && a.attachmentIds.every((id, index) => id === b.attachmentIds[index])
 }
 
+const WORD_CHAR = /[\p{L}\p{N}_]/u
+const WHITESPACE = /\s/u
+
+/** A trailing command that DSH's trigger detector skips after a word character. */
+export function directCommandPrefix(draft: string, token: string): string | undefined {
+  if (!draft.endsWith(token)) return undefined
+  const slash = draft.length - token.length
+  if (slash === 0) return undefined
+  const previous = draft.charAt(slash - 1)
+  const blocked = WORD_CHAR.test(previous)
+    || previous === '/'
+    || (previous === ':' && slash >= 2 && !WHITESPACE.test(draft.charAt(slash - 2)))
+  return blocked ? draft.slice(0, slash) : undefined
+}
+
+/** Remove one trailing command token from a semantic draft while keeping every span before it. */
+export function stripTrailingCommand(draft: DraftSnapshot, token: string): DraftSnapshot | undefined {
+  if (!draft.text.endsWith(token)) return undefined
+  const end = draft.text.length - token.length
+  const spans = [...draft.references, ...(draft.quotes ?? [])]
+  if (spans.some(span => span.offset + span.length > end)) return undefined
+  return { ...draft, text: draft.text.slice(0, end) }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }

@@ -6,6 +6,7 @@ interface SaveAction {
   readonly anchor: HTMLElement
   readonly append: boolean
   save(): void
+  runCommand?(): boolean
 }
 
 type AttachSaveAction = (card: HTMLElement, action: SaveAction) => () => void
@@ -93,6 +94,11 @@ export function ComposerKeyboardFrame({ children }: PropsWithChildren) {
     if (card === null || card.querySelector(highlightedCandidate) !== null) return
     const action = actions.get(card)
     if (action === undefined || !card.contains(action.anchor) || card.closest(hiddenRegion) !== null) return
+    if (action.runCommand?.() === true) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     // Recording hides the standard controls. Existing notes still own Send in that composer.
     if (!action.append && (!primaryModifier(event) || action.anchor.parentElement?.closest(hiddenRegion) != null)) return
     event.preventDefault()
@@ -112,14 +118,16 @@ export function ComposerKeyboardFrame({ children }: PropsWithChildren) {
 }
 
 /** Address both the composer keyboard frame and the card that positions the rest. */
-export function useComposerSaveAnchor(append: boolean, intercept: boolean, save: () => void) {
+export function useComposerSaveAnchor(append: boolean, intercept: boolean, save: () => void, runCommand?: () => boolean) {
   const attach = useContext(ComposerSaveActions)
   const anchor = useRef<HTMLSpanElement>(null)
   const [card, setCard] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => { setCard(anchor.current?.closest<HTMLElement>(composerCard) ?? null) }, [])
   useLayoutEffect(() => {
     const marker = anchor.current
-    if (intercept && attach !== null && marker !== null && card !== null) return attach(card, { anchor: marker, append, save })
-  }, [append, attach, card, intercept, save])
+    if (intercept && attach !== null && marker !== null && card !== null) {
+      return attach(card, { anchor: marker, append, save, ...(runCommand === undefined ? {} : { runCommand }) })
+    }
+  }, [append, attach, card, intercept, runCommand, save])
   return { anchor, card }
 }

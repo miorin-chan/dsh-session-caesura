@@ -13,12 +13,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { canSaveDraft, createNoteStore, emptyComposer, hasDraft, sameDraft, type ClosingNote } from '../lib/notes.js'
+import { createClosingNoteCommand, directClosingNotePrefix } from './commands.js'
 import { beginNoteExit, NoteAction, NoteTime, RestIcon, UndoIcon, styles, useNoteCopy } from './appearance.js'
 import { composerOpen, resolveComposer, restoreDraft, sendNote, withNoteLock } from './composer.js'
 import { ComposerKeyboardFrame, observePrimaryModifier, primaryModifier, useComposerSaveAnchor } from './keyboard.js'
-import { removeMedia, requireMedia, storeMedia } from './media.js'
+import { removeMedia, requireMedia } from './media.js'
 import { NoteMedia } from './note-media.js'
 import { labels } from './labels.js'
+import { createClosingNoteSaver } from './save.js'
 import { useRestTooltipHandoff } from './tooltip.js'
 
 const namespace = 'dsh-session-caesura'
@@ -37,14 +39,34 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 type ComposerProps = PropsRuntime<typeof inputSlot> & PropsLocale<typeof namespace>
 type TailProps = PropsRuntime<typeof tailSlot> & PropsLocale<typeof namespace> & PropsRenderFactories
 
+function ClosingNoteCommandIcon({ size = 16 }: { size?: number }) {
+  return <RestIcon size={size} />
+}
+
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(namespace, labels), `${namespace}: locale`)
+  const notes = createNoteStore(() => window.localStorage, window)
+  const lifetime = new AbortController()
+  const saver = createClosingNoteSaver({ ctx, notes, signal: lifetime.signal })
+  const commandText = ctx.locale.bind(namespace)
+  const command = createClosingNoteCommand({
+    ctx, notes, saver, signal: lifetime.signal,
+    t: key => commandText(key),
+    icon: ClosingNoteCommandIcon,
+  })
+  const commandFiber = ctx.inject?.(['commandUi'], scope => {
+    const dispose = command.register(scope.commandUi)
+    scope.effect?.(() => dispose, `${namespace}: command`)
+  })
+  ctx.effect(() => () => {
+    lifetime.abort()
+    notes.dispose()
+    void commandFiber?.dispose?.()
+  }, `${namespace}: stores and command`)
   ctx.effect(() => {
     const stylesheet = document.createElement('style')
     stylesheet.textContent = styles
     document.head.append(stylesheet)
-    const notes = createNoteStore(() => window.localStorage, window)
-    const lifetime = new AbortController()
     const chatText = ctx.locale.bind('chat')
     const unregisterFrame = ctx.slots.inject(frameSlot, () => ctx.slots.register({
       name: frameSlot, id: namespace,
@@ -56,11 +78,9 @@ export function apply(ctx: Context): void {
       name: tailSlot, id: namespace, locale: namespace, order: 1100,
     }, NoteAtTurnEnd))
     return () => {
-      lifetime.abort()
       unregisterTail()
       unregisterInput()
       unregisterFrame()
-      notes.dispose()
       stylesheet.remove()
     }
 
@@ -98,46 +118,33 @@ export function apply(ctx: Context): void {
       const [modHeld, resetModHeld] = useModHeld()
       const available = targetSeq !== undefined && ready && !blocked && allowed && canSaveDraft(input)
         && (append || (!running && input.queue.length === 0))
+      const directCandidate = directClosingNotePrefix(input.draft) !== undefined
       const save = useCallback(() => {
-        if (!available || targetSeq === undefined || active.current) return
+        if (!available || targetSeq === undefined || active.current || saver.busy(sessionId)) return
         const composer = resolveComposer(ctx, sessionId)
         if (composer === undefined || !composerOpen(ctx, composer) || !sameDraft(input, composer.input.state.getSnapshot())) return
-        const draft = composer.input.draftSnapshot
         active.current = true
         setSaving(sessionId)
         setFeedback(null)
-        void (async () => {
-          const attachments = composer.conversation.resolveDraftAttachments(input.attachmentIds)
-          if (attachments.length !== input.attachmentIds.length) throw new Error('Closing note draft attachment is unavailable')
-          const media = await storeMedia(attachments)
-          let committed = false
-          try {
-            await withNoteLock(sessionId, () => {
-              const latest = composer.input.state.getSnapshot()
-              const session = composer.binding.session.getSnapshot()
-              if (lifetime.signal.aborted || !composerOpen(ctx, composer) || !sameDraft(input, latest)
-                || session.pendingSubmissions.length > 0) return
-              const existing = notes.decode(notes.read(sessionId))
-              if (existing === null && (append || session.running || latest.queue.length > 0)) return
-              notes.append(sessionId, { ...draft, endSeq: Math.max(targetSeq, existing?.endSeq ?? 0), attachments: media })
-              committed = true
-              composer.input.setDraft('')
-              inputActions.persistDraft()
-              for (const attachment of attachments) composer.input.removeAttachment(attachment.id)
-              composer.conversation.releaseDraftAttachments(attachments)
-              setFeedback({ sessionId })
-            })
-          } finally {
-            if (!committed) await removeMedia(media)
-          }
-        })().catch(() => setFeedback({ sessionId, failedDraft: input })).finally(() => {
+        void saver.save({
+          sessionId,
+          before: input,
+          append,
+          targetSeq,
+          persistDraft: () => inputActions.persistDraft(),
+        }).then(committed => {
+          if (committed) setFeedback({ sessionId })
+        }, () => setFeedback({ sessionId, failedDraft: input })).finally(() => {
           active.current = false
           setSaving(null)
         })
-      }, [append, available, input, inputActions, sessionId, targetSeq])
+      }, [append, available, input, inputActions, saver, sessionId, targetSeq])
+      const runCommand = useCallback(() => command.takeDirect(sessionId), [sessionId])
       const nativeAction = running ? blocked || !hasDraft(input) : canContinue && !hasDraft(input) && input.queue.length === 0
       const showRest = append ? allowed && !nativeAction && input.phase !== 'sending' : available && modHeld
-      const { anchor, card } = useComposerSaveAnchor(append, append ? showRest : available, save)
+      const { anchor, card } = useComposerSaveAnchor(
+        append, append ? showRest : available || directCandidate, save, runCommand,
+      )
       const restButton = useRef<HTMLButtonElement>(null)
       const currentFeedback = feedback?.sessionId === sessionId ? feedback : null
       const saveFailed = currentFeedback?.failedDraft !== undefined && sameDraft(currentFeedback.failedDraft, input)
