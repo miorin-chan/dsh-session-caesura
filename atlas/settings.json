@@ -5,6 +5,7 @@
     {
       "id": "enabled",
       "control": "switch",
+      "group": "@miorin/dsh-atlas-profile#continue",
       "title": {
         "de": "Caesura · Abschlussnotiz",
         "en": "Caesura · Closing note",
