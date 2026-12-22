@@ -16,7 +16,7 @@ export const labels: Record<'en' | 'zh' | 'ja' | 'de' | 'es' | 'fr' | 'pt' | 'ru
     title: '结语笔记', save: '保存为结语笔记', append: '追加到结语笔记', saved: '已保存结语笔记',
     saveFailed: '无法保存结语笔记，原稿仍在输入框', copy: '复制', copyFailed: '复制失败',
     copied: '已复制', send: '发送', rewind: '回退到输入框',
-    rewindFailed: '未能完整移回结语', emptyDraft: '输入框可用且为空时可操作',
+    rewindFailed: '未能完整移回结语笔记', emptyDraft: '输入框可用且为空时可操作',
     sendFailed: '无法发送结语笔记', attachment: '附件', attachmentUnavailable: '附件不可用',
     commandLabel: '保存为结语笔记',
     commandDescription: '把已输入文本存为对话末尾的结语笔记',
