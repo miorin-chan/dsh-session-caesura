@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "休止符",
-    "description": "在对话末尾保存私人结语，记录工作进度或理解笔记，而无需进一步对话。",
+    "description": "在对话末尾给自己留一条私人结语。它只保存在当前浏览器，不会发给模型。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

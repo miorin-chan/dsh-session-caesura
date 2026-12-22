@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Caesura · Note de fin",
-    "description": "Enregistrez une note privée à la fin de la conversation pour consigner vos progrès ou ce que vous avez compris, sans poursuivre la conversation."
+    "description": "Laissez-vous une note de fin privée au terme d’une conversation. Elle reste dans ce navigateur et n’est pas envoyée au modèle."
   }
 }

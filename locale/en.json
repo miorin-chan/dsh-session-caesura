@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Caesura · Closing note",
-    "description": "Save a private closing note at the end of a conversation to record your progress or what you learned without continuing the conversation.",
+    "description": "Leave yourself a private closing note at the end of a conversation. It stays in this browser and is not sent to the model.",
     "detail": "docs/DETAIL.md"
   }
 }

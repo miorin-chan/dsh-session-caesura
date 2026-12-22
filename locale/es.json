@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Caesura · Nota de cierre",
-    "description": "Guarda una nota privada al final de la conversación para registrar tus avances o lo que has entendido sin continuar la conversación."
+    "description": "Deje una nota de cierre privada al final de la conversación. Se guarda en este navegador y no se envía al modelo."
   }
 }
