@@ -23,9 +23,8 @@ Check whether new behavior belongs in its own bundle.
 - `CHANGELOG.md` records changes by version.
   Keep progress, schedules, and debugging notes in task records.
   Before closing a task, update the product design with approved decisions and link back to it.
-- Keep the plugin detail page short and easy to scan.
-  Use plain language and show only what the user needs to know or do right away.
-  Reveal details as needed.
+- Keep the plugin page to a short `meta.description` plus one image and a guide link in `docs/DETAIL.md` (English)
+  and `docs/DETAIL.zh.md` (Chinese); other locales fall back to English.
 
 ## Language
 
