@@ -10,3 +10,7 @@ node_modules/
 
 # Rendered promo video (regenerate with assets/promo/render-video.sh)
 assets/promo/*.mp4
+
+# Uncommitted local instruction overrides
+/AGENTS.local.md
+/CLAUDE.local.md
