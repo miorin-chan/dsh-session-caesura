@@ -1,205 +1,271 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
+import {
+  assertEightLocaleParity,
+  createMemoryStorage,
+  createObservableSource,
+  createTestContext,
+  installDomEnvironment,
+  loadClientBundle,
+} from '@miorin/dsh-plugin-test-kit'
 import { formatMessageClock } from '../lib/clock.js'
 import { canSaveDraft, createNoteStore, emptyComposer, sameDraft } from '../lib/notes.js'
 
-const require = createRequire(import.meta.url)
 const NS = 'dsh-session-caesura'
 const empty = { draft: '', phase: 'plain', attachmentIds: [], occurrences: [] }
 const draft = { ...empty, draft: 'For tomorrow\n  second line' }
 const note = { endSeq: 42, text: draft.draft, references: [], attachments: [] }
 const keyOf = (session: string) => `dsh.closing-note.${session}`
 
-function fakeStorage() {
-  const data = new Map()
+function createTooltipOverride(h: (...args: any[]) => any) {
+  return ({ children, label, side, portal, disabled, delayMs }: {
+    children?: unknown
+    label?: string
+    side?: string
+    portal?: boolean
+    disabled?: boolean
+    delayMs?: number
+  }) => h('span', {
+    'data-test-tooltip': '',
+    'data-label': label,
+    'data-side': side,
+    'data-portal': portal ? 'true' : undefined,
+    'data-disabled': disabled === undefined ? undefined : String(disabled),
+    'data-delay-ms': delayMs === undefined ? undefined : String(delayMs),
+  }, children)
+}
+
+function createCaesuraPrimitiveOverrides(h: (...args: any[]) => any, document: Document) {
   return {
-    getItem: key => data.get(key) ?? null,
-    setItem: (key, value) => data.set(key, value),
-    removeItem: key => data.delete(key),
+    isDarwinDesktop: () => document.documentElement.dataset.platform === 'darwin',
+    UserMessageBubble: ({ children }: { children?: unknown }) => h('div', { 'data-test-user-bubble': '' }, children),
+    IconCheckOutlineRegular: () => h('svg', { 'data-test-icon': 'check' }),
+    IconCopyOutlineRegular: () => h('svg', { 'data-test-icon': 'copy' }),
+    IconSendOutlineRegular: () => h('svg', { 'data-test-icon': 'send' }),
+    Tooltip: createTooltipOverride(h),
+    writeClipboard: async () => true,
+    formatQuoteText: (text: string) => text.split('\n').map(line => `> ${line}`).join('\n'),
+  }
+}
+
+function createMouseRect(left: number, top: number, right: number, bottom: number): DOMRect {
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect
+}
+
+function setHoverMatcher(el: Element, isHovered: () => boolean) {
+  el.matches = (selector: string) => (selector === ':hover' ? isHovered() : false)
+}
+
+function makePointerEventClass(win: Window & typeof globalThis) {
+  return class TestPointerEvent extends win.MouseEvent {
+    pointerType: string
+    constructor(type: string, init: MouseEventInit & { pointerType?: string } = {}) {
+      const { pointerType = 'mouse', ...rest } = init
+      super(type, rest)
+      this.pointerType = pointerType
+    }
+  }
+}
+
+function installJsdomAbortGlobals(win: Window & typeof globalThis): () => void {
+  const savedController = Object.getOwnPropertyDescriptor(globalThis, 'AbortController')
+  const savedSignal = Object.getOwnPropertyDescriptor(globalThis, 'AbortSignal')
+  Object.defineProperty(globalThis, 'AbortController', { value: win.AbortController, configurable: true, writable: true })
+  Object.defineProperty(globalThis, 'AbortSignal', { value: win.AbortSignal, configurable: true, writable: true })
+  return () => {
+    if (savedController !== undefined) Object.defineProperty(globalThis, 'AbortController', savedController)
+    else Reflect.deleteProperty(globalThis, 'AbortController')
+    if (savedSignal !== undefined) Object.defineProperty(globalThis, 'AbortSignal', savedSignal)
+    else Reflect.deleteProperty(globalThis, 'AbortSignal')
   }
 }
 
 test('registers localized slots and keeps the rest active for the current saved note', async () => {
-  let registration
-  globalThis.window = Object.assign(new EventTarget(), {
-    __ModuleLoader__: { load: entry => { registration = entry } },
-    localStorage: fakeStorage(),
-  })
-  const mountedStyles = new Set()
-  globalThis.document = Object.assign(new EventTarget(), {
-    createElement: () => ({ remove() { mountedStyles.delete(this) } }),
-    documentElement: { dataset: {} },
-    head: { append: style => mountedStyles.add(style) },
-  })
+  const domEnv = installDomEnvironment({ fromUrl: import.meta.url })
+  const restoreAbort = installJsdomAbortGlobals(domEnv.window)
+  const { window, document } = domEnv
+  let roots: ReturnType<ReturnType<typeof loadClientBundle>['createRootManager']> | undefined
+  let ctx: ReturnType<typeof createTestContext> | undefined
   try {
-    await import('../client.js')
-    assert.equal(registration.id, '@miorin/dsh-session-caesura')
-    const effects = []
-    const entries = new Map()
-    const dictionaries = new Map()
-    const componentEffects = []
-    const state = []
-    const refs = []
-    let hookIndex = 0
-    let refIndex = 0
-    const cardElement = { querySelector: () => null, ownerDocument: document }
-    const marker = { closest: (selector?: string) => (selector === '[data-composer-card]' ? cardElement : null) }
-    const react = {
-      ...require('react'),
-      useCallback: <T>(callback: T) => callback,
-      useContext: () => null,
-      useMemo: create => create(),
-      useEffect: install => { if (componentEffects.length === 0) componentEffects.push(install()) },
-      useLayoutEffect: install => install(),
-      useRef: <T>(current: T) => {
-        const index = refIndex++
-        if (!(index in refs)) refs[index] = { current }
-        return refs[index]
-      },
-      useState(initial) {
-        const index = hookIndex++
-        if (!(index in state)) state[index] = initial
-        return [state[index], value => { state[index] = value }]
-      },
-      useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
-    }
-    const publishedUi = {
-      isDarwinDesktop: () => document.documentElement.dataset.platform === 'darwin',
-      UserMessageBubble: () => null,
-      IconCopyOutlineRegular: () => null,
-      IconSendOutlineRegular: () => null,
-      Tooltip: ({ children }: { children: unknown }) => children,
-      formatQuoteText: text => text.split('\n').map(line => `> ${line}`).join('\n'),
-    }
-    const plugin = registration.factory(id => {
-      if (id === 'react') return react
-      if (id === 'react-dom') return { createPortal: child => child }
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') return publishedUi
-      return require(id)
+    let loaded!: ReturnType<typeof loadClientBundle>
+    loaded = loadClientBundle(new URL('../client.js', import.meta.url), {
+      expectedId: '@miorin/dsh-session-caesura',
+      primitiveOverrides: createCaesuraPrimitiveOverrides(
+        (...args: any[]) => loaded.react.createElement(...(args as [any, any?, ...any[]])),
+        document,
+      ),
     })
-    const openSession = { openState: 'open', pendingSubmissions: [], subagent: null }
+    const h = loaded.react.createElement.bind(loaded.react)
+    roots = loaded.createRootManager()
+    const openSession = { openState: 'open', removed: false, running: false, pendingSubmissions: [], subagent: null }
     const binding = { sessionId: 'session', ctx: {}, session: { getSnapshot: () => openSession } }
-    const submissions = []
-    let submission: Promise<{ kind: string }>
-    let currentDraft = draft
+    const submissions: Array<{ text: string; attachments: unknown[]; mode: string }> = []
+    let submission!: Promise<{ kind: string }>
+    const draftSource = createObservableSource({ ...draft, draftRev: 0, queue: [] as unknown[] })
+    const sessionSource = createObservableSource(openSession)
+    const setDraftState = (next: typeof draft & { queue?: unknown[] }) => {
+      draftSource.set(prev => ({ ...next, draftRev: prev.draftRev + 1, queue: next.queue ?? [] }))
+    }
     const composerInput = {
-      get draftSnapshot() { return { text: currentDraft.draft, references: [] } },
-      state: { getSnapshot: () => ({ ...currentDraft, queue: [] }) },
-      setDraft: (text: string) => { currentDraft = { ...empty, draft: text } },
+      get draftSnapshot() { return { text: draftSource.getSnapshot().draft, references: [] } },
+      state: draftSource,
+      setDraft: (text: string) => setDraftState({ ...empty, draft: text }),
       removeAttachment: () => {},
     }
-    plugin.apply({
-      effect: install => effects.push(install()),
-      get: () => undefined,
-      sessions: { binding: () => binding },
-      conversation: {
-        blocks: { storeFor: () => ({ subscribe: () => {}, getSnapshot: () => undefined }) },
-        input: { for: () => composerInput },
-        resolveDraftAttachments: () => [],
-        sendSession: (_session, text, attachments, mode) => {
-          submissions.push({ text, attachments, mode })
-          return submission
-        },
-        releaseDraftAttachments: () => {},
-      },
-      slots: {
-        inject: (_name, install) => install(),
-        register: (options, component) => {
-          entries.set(options.name, { options, component })
-          return () => entries.delete(options.name)
-        },
-      },
-      locale: {
-        bind: _name => key => key,
-        register: (name, labels) => {
-          dictionaries.set(name, labels)
-          return () => dictionaries.delete(name)
+    ctx = createTestContext({
+      services: {
+        sessions: { binding: () => binding },
+        conversation: {
+          blocks: { storeFor: () => ({ subscribe: () => () => {}, getSnapshot: () => undefined }) },
+          input: { for: () => composerInput },
+          resolveDraftAttachments: () => [],
+          sendSession: (_session: unknown, text: string, attachments: unknown[], mode: string) => {
+            submissions.push({ text, attachments, mode })
+            return submission
+          },
+          releaseDraftAttachments: () => {},
         },
       },
     })
-    assert.deepEqual(plugin.inject, ['slots', 'locale', 'sessions', 'conversation'])
-    assert.deepEqual([...entries.keys()], ['conversation.hero.frame', 'conversation.input.right', 'conversation.chat.turnTail'])
-    assert.equal(entries.get('conversation.chat.turnTail').options.locale, NS)
-    assert.equal(Object.keys(dictionaries.get(NS)).length, 8)
-    assert.equal(mountedStyles.size, 1)
+    loaded.plugin.apply(ctx)
+    assert.deepEqual(loaded.plugin.inject, ['slots', 'locale', 'sessions', 'conversation'])
+    assert.equal(ctx.slots.size, 3)
+    assert.ok(ctx.slots.has('conversation.hero.frame'))
+    assert.ok(ctx.slots.has('conversation.input.right'))
+    assert.ok(ctx.slots.has('conversation.chat.turnTail'))
+    assert.equal(ctx.slots.require('conversation.chat.turnTail').options.locale, NS)
+    assertEightLocaleParity(ctx.locale.getNamespace(NS))
+    assert.equal(Object.keys(ctx.locale.getNamespace(NS)!).length, 8)
+    assert.equal(document.head.querySelectorAll('style').length, 1)
 
-    const composer = entries.get('conversation.input.right').component
-    let running = false
-    function renderComposerTooltip(sessionId = 'session') {
-      const render = () => {
-        hookIndex = 0
-        refIndex = 0
-        const tree = composer({
-          sessionId, t: key => key,
-          inputActions: { persistDraft: () => {} },
-          useChat: select => select({ timeline: { turnOrder: ['turn'], turns: new Map([['turn', { end: { seq: 42 } }]]) } }),
-          useSession: select => select({ openState: 'open', running, pendingSubmissions: [], subagent: null }),
-          useAccess: () => true,
-          useProjection: () => undefined,
-          useInput: select => select({ ...currentDraft, queue: [] }),
-        })
-        tree.props.children[0].ref.current = marker
-        return tree
-      }
-      render()
-      render()
-      return render().props.children[1].props.children[0] || null
+    const composerEntry = ctx.slots.require('conversation.input.right')
+    const composerProps = (sessionId = 'session') => ({
+      sessionId,
+      t: (k: string) => k,
+      inputActions: { persistDraft: () => {} },
+      useChat: (select: (v: unknown) => unknown) => select({
+        timeline: { turnOrder: ['turn'], turns: new Map([['turn', { end: { seq: 42 } }]]) },
+      }),
+      useSession: (select: (v: unknown) => unknown) => select(
+        loaded.react.useSyncExternalStore(sessionSource.subscribe, sessionSource.getSnapshot),
+      ),
+      useAccess: () => true,
+      useProjection: () => undefined,
+      useInput: (select: (v: unknown) => unknown) => select(
+        loaded.react.useSyncExternalStore(draftSource.subscribe, draftSource.getSnapshot),
+      ),
+    })
+    const makeComposerElement = (sessionId = 'session') => h(
+      'div',
+      { 'data-composer-card': '' },
+      loaded.createSlotElement(composerEntry, { ownerProps: composerProps(sessionId) }),
+    )
+
+    let composerRoot = roots.mount(makeComposerElement())
+    const getSaveButton = () => composerRoot.container.querySelector<HTMLButtonElement>('[data-dsh-session-caesura-save]')
+    const getSaveTooltip = () => getSaveButton()?.closest<HTMLElement>('[data-test-tooltip]') ?? null
+    function assertComposerTooltip() {
+      const tip = getSaveTooltip()
+      assert.ok(tip)
+      assert.equal(tip.getAttribute('data-side'), 'top')
+      assert.equal(tip.getAttribute('data-portal'), 'true')
+      const button = getSaveButton()
+      assert.ok(button)
+      assert.equal(button.getAttribute('title'), null)
+      return { tip, button }
     }
-    function renderComposer(sessionId = 'session') {
-      const tip = renderComposerTooltip(sessionId)
-      if (!tip) return null
-      assert.equal(tip.type, publishedUi.Tooltip)
-      assert.equal(tip.props.side, 'top')
-      assert.equal(tip.props.portal, true)
-      assert.equal(tip.props.children.props.title, undefined)
-      return tip.props.children
-    }
-    function key(type: 'keydown' | 'keyup', init: KeyboardEventInit & { altGraph?: boolean } = {}) {
+    function dispatchKey(type: 'keydown' | 'keyup', init: KeyboardEventInit & { altGraph?: boolean } = {}) {
       const { altGraph = false, ...rest } = init
-      const event = Object.assign(new Event(type, { cancelable: true }), {
-        key: '', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
-        getModifierState: (name: string) => name === 'AltGraph' && altGraph,
-      }, rest)
-      assert.equal(window.dispatchEvent(event), true)
-    }
-    function pointer(type: 'pointermove' | 'pointerdown' | 'mousedown', init: MouseEventInit & { altGraph?: boolean } = {}) {
-      const { altGraph = false, ...rest } = init
-      const event = Object.assign(new Event(type, { cancelable: true }), {
-        metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
-        getModifierState: (name: string) => name === 'AltGraph' && altGraph,
-      }, rest)
-      assert.equal(window.dispatchEvent(event), true)
-    }
-    function clickEvent(init: MouseEventInit & { detail?: number; altGraph?: boolean } = {}) {
-      const { altGraph = false, ...rest } = init
-      return {
-        detail: 1, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
-        getModifierState: (name: string) => name === 'AltGraph' && altGraph,
+      const event = new window.KeyboardEvent(type, {
+        cancelable: true,
+        key: '',
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        modifierAltGraph: altGraph,
         ...rest,
-      }
+      })
+      roots.act(() => { assert.equal(window.dispatchEvent(event), true) })
+    }
+    function dispatchPointer(type: 'pointermove' | 'pointerdown' | 'mousedown', init: MouseEventInit & { altGraph?: boolean } = {}) {
+      const { altGraph = false, ...rest } = init
+      const event = new window.MouseEvent(type, {
+        cancelable: true,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        modifierAltGraph: altGraph,
+        ...rest,
+      })
+      roots.act(() => { assert.equal(window.dispatchEvent(event), true) })
+    }
+    function clickButton(button: HTMLButtonElement, init: MouseEventInit & { detail?: number; altGraph?: boolean } = {}) {
+      const { altGraph = false, detail = 1, ...rest } = init
+      const event = new window.MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        detail,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        modifierAltGraph: altGraph,
+        ...rest,
+      })
+      roots.act(() => { button.dispatchEvent(event) })
+    }
+    function setStoredNote(sessionId: string, value: string | null) {
+      if (value === null) domEnv.localStorage.removeItem(keyOf(sessionId))
+      else domEnv.localStorage.setItem(keyOf(sessionId), value)
+      roots.act(() => { domEnv.dispatchStorageEvent({ key: keyOf(sessionId) }) })
     }
     const tick = () => new Promise(resolve => setImmediate(resolve))
     const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    const originalAddEventListener = window.addEventListener.bind(window)
     try {
       for (const [platform, desktop, mac] of [
         ['MacIntel', undefined, true], ['Win32', undefined, false],
         ['Win32', 'darwin', true], ['MacIntel', 'win32', false],
       ] as const) {
+        let keydownSignal: AbortSignal | undefined
+        window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+          if (type === 'keydown' && typeof options === 'object' && options?.signal) {
+            keydownSignal = options.signal
+          }
+          return originalAddEventListener(type, listener, options)
+        }) as typeof window.addEventListener
+        composerRoot.unmount()
         Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { platform } })
-        document.documentElement.dataset.platform = desktop
+        if (desktop === undefined) delete document.documentElement.dataset.platform
+        else document.documentElement.dataset.platform = desktop
+        composerRoot = roots.mount(makeComposerElement())
+        window.addEventListener = originalAddEventListener
+        assert.ok(keydownSignal)
+
         const [mod, other] = mac ? ['Meta', 'Control'] : ['Control', 'Meta']
         const [primary, secondary] = mac ? ['metaKey', 'ctrlKey'] : ['ctrlKey', 'metaKey']
-        assert.equal(renderComposer(), null)
-        key('keydown', { key: other, [secondary]: true })
-        assert.equal(renderComposer(), null)
-        key('keydown', { key: mod })
-        assert.equal(renderComposer()?.props['data-dsh-session-caesura-save'], '')
-        key('keyup', { key: mod, [primary]: true })
-        assert.equal(renderComposer(), null)
-        key('keydown', { key: 'a', [primary]: true })
-        assert.equal(renderComposer()?.props['data-dsh-session-caesura-save'], '')
+        assert.ok(!getSaveButton())
+        dispatchKey('keydown', { key: other, [secondary]: true })
+        assert.ok(!getSaveButton())
+        dispatchKey('keydown', { key: mod })
+        assert.equal(assertComposerTooltip().button.getAttribute('data-dsh-session-caesura-save'), '')
+        dispatchKey('keyup', { key: mod, [primary]: true })
+        assert.ok(!getSaveButton())
+        dispatchKey('keydown', { key: 'a', [primary]: true })
+        assert.equal(assertComposerTooltip().button.getAttribute('data-dsh-session-caesura-save'), '')
         for (const chord of [
           { key: other, [primary]: true },
           { key: 'Shift', [primary]: true },
@@ -207,179 +273,198 @@ test('registers localized slots and keeps the rest active for the current saved 
           { key: 'AltGraph', [primary]: true },
           { key: 'x', [primary]: true, altGraph: true },
         ]) {
-          key('keydown', { key: mod })
-          assert.ok(renderComposer())
-          key('keydown', chord)
-          assert.equal(renderComposer(), null)
+          dispatchKey('keydown', { key: mod })
+          assert.ok(getSaveButton())
+          dispatchKey('keydown', chord)
+          assert.ok(!getSaveButton())
         }
-        key('keydown', { key: 'a', [primary]: true })
+        dispatchKey('keydown', { key: 'a', [primary]: true })
         for (const ineligible of [empty, { ...draft, phase: 'sending' }]) {
-          currentDraft = ineligible
-          assert.equal(renderComposer(), null)
+          roots.act(() => { setDraftState(ineligible) })
+          assert.ok(!getSaveButton())
         }
-        currentDraft = draft
-        running = true
-        assert.equal(renderComposer(), null)
-        running = false
-        key('keyup')
-        assert.equal(renderComposer(), null)
+        roots.act(() => { setDraftState(draft) })
+        roots.act(() => { sessionSource.set({ ...openSession, running: true }) })
+        assert.ok(!getSaveButton())
+        roots.act(() => { sessionSource.set({ ...openSession, running: false }) })
+        dispatchKey('keyup')
+        assert.ok(!getSaveButton())
         for (const type of ['pointermove', 'pointerdown', 'mousedown'] as const) {
-          pointer(type, { [primary]: true })
-          assert.equal(renderComposer(), null)
-          key('keydown', { key: mod })
-          assert.ok(renderComposer())
-          pointer(type, { [primary]: true })
-          assert.ok(renderComposer())
-          pointer(type, { [primary]: false })
-          assert.equal(renderComposer(), null)
-          key('keydown', { key: mod })
-          pointer(type, { [primary]: true, shiftKey: true })
-          assert.equal(renderComposer(), null)
+          dispatchPointer(type, { [primary]: true })
+          assert.ok(!getSaveButton())
+          dispatchKey('keydown', { key: mod })
+          assert.ok(getSaveButton())
+          dispatchPointer(type, { [primary]: true })
+          assert.ok(getSaveButton())
+          dispatchPointer(type, { [primary]: false })
+          assert.ok(!getSaveButton())
+          dispatchKey('keydown', { key: mod })
+          dispatchPointer(type, { [primary]: true, shiftKey: true })
+          assert.ok(!getSaveButton())
         }
-        for (const [target, event] of [[window, 'blur'], [window, 'focus'], [document, 'visibilitychange']]) {
-          key('keydown', { [primary]: true })
-          assert.ok(renderComposer())
-          target.dispatchEvent(new Event(event))
-          assert.equal(renderComposer(), null)
+        for (const [target, event] of [[window, 'blur'], [window, 'focus'], [document, 'visibilitychange']] as const) {
+          dispatchKey('keydown', { [primary]: true })
+          assert.ok(getSaveButton())
+          roots.act(() => { target.dispatchEvent(new window.Event(event)) })
+          assert.ok(!getSaveButton())
         }
         // A stale button click without the primary modifier must neither save nor jam future key presses.
-        key('keydown', { key: mod })
-        const staleButton = renderComposer()
-        assert.ok(staleButton)
-        staleButton.props.onClick(clickEvent({ [primary]: false }))
+        dispatchKey('keydown', { key: mod })
+        const staleButton = assertComposerTooltip().button
+        clickButton(staleButton, { [primary]: false })
         await tick()
-        assert.equal(window.localStorage.getItem(keyOf('session')), null)
-        assert.equal(renderComposer(), null)
-        key('keydown', { key: mod })
-        const validButton = renderComposer()
-        assert.ok(validButton)
-        validButton.props.onClick(clickEvent({ [primary]: true, shiftKey: true }))
+        assert.equal(domEnv.localStorage.getItem(keyOf('session')), null)
+        assert.ok(!getSaveButton())
+        dispatchKey('keydown', { key: mod })
+        const validButton = assertComposerTooltip().button
+        clickButton(validButton, { [primary]: true, shiftKey: true })
         await tick()
-        assert.equal(window.localStorage.getItem(keyOf('session')), null)
-        assert.equal(renderComposer(), null)
-        key('keydown', { key: mod })
-        renderComposer().props.onClick(clickEvent({ [primary]: true }))
-        await tick()
-        assert.equal(JSON.parse(window.localStorage.getItem(keyOf('session'))).text, draft.draft)
-        window.localStorage.removeItem(keyOf('session'))
-        currentDraft = draft
-        key('keyup', { key: mod })
-        componentEffects.pop()()
-        key('keydown', { [primary]: true })
-        assert.equal(state[2], false)
+        assert.equal(domEnv.localStorage.getItem(keyOf('session')), null)
+        assert.ok(!getSaveButton())
+        dispatchKey('keydown', { key: mod })
+        clickButton(assertComposerTooltip().button, { [primary]: true })
+        await roots.act(async () => { await tick() })
+        assert.equal(JSON.parse(domEnv.localStorage.getItem(keyOf('session'))!).text, draft.draft)
+        setStoredNote('session', null)
+        roots.act(() => { setDraftState(draft) })
+        dispatchKey('keyup', { key: mod })
+        composerRoot.unmount()
+        assert.equal(keydownSignal.aborted, true)
+        dispatchKey('keydown', { [primary]: true })
       }
-      window.localStorage.setItem(keyOf('session'), JSON.stringify({ endSeq: 42, text: 'Previously saved' }))
-      const appendTip = renderComposerTooltip()
-      assert.equal(appendTip.props.label, 'append')
-      assert.equal(appendTip.props.disabled, false)
-      const appendButton = appendTip.props.children
-      assert.equal(appendButton.props['aria-label'], 'append')
-      assert.equal(appendButton.props.title, undefined)
-      assert.equal(appendButton.props.disabled, false)
-      appendButton.props.onClick(clickEvent({ metaKey: false, ctrlKey: false }))
-      await tick()
-      assert.equal(JSON.parse(window.localStorage.getItem(keyOf('session'))).text, `Previously saved\n\n${draft.draft}`)
-      currentDraft = draft
-      assert.equal(renderComposer('another-session'), null)
-      currentDraft = empty
-      const disabledTip = renderComposerTooltip()
-      assert.equal(disabledTip.props.label, 'append')
-      assert.equal(disabledTip.props.disabled, true)
-      assert.equal(disabledTip.props.children.props.disabled, true)
-      running = true
-      assert.equal(renderComposer(), null)
-      currentDraft = { ...empty, attachmentIds: ['image'] }
-      assert.equal(renderComposer().props.disabled, false)
-      window.localStorage.removeItem(keyOf('session'))
-      assert.equal(renderComposer(), null)
+      composerRoot = roots.mount(makeComposerElement())
+      setStoredNote('session', JSON.stringify({ endSeq: 42, text: 'Previously saved' }))
+      const { tip: appendTip, button: appendButton } = assertComposerTooltip()
+      assert.equal(appendTip.getAttribute('data-label'), 'append')
+      assert.equal(appendTip.getAttribute('data-disabled'), 'false')
+      assert.equal(appendButton.getAttribute('aria-label'), 'append')
+      assert.equal(appendButton.getAttribute('title'), null)
+      assert.equal(appendButton.disabled, false)
+      clickButton(appendButton, { metaKey: false, ctrlKey: false })
+      await roots.act(async () => { await tick() })
+      assert.equal(JSON.parse(domEnv.localStorage.getItem(keyOf('session'))!).text, `Previously saved\n\n${draft.draft}`)
+      roots.act(() => { setDraftState(draft) })
+      composerRoot.rerender(makeComposerElement('another-session'))
+      assert.ok(!getSaveButton())
+      composerRoot.rerender(makeComposerElement('session'))
+      roots.act(() => { setDraftState(empty) })
+      const { tip: disabledTip, button: disabledButton } = assertComposerTooltip()
+      assert.equal(disabledTip.getAttribute('data-label'), 'append')
+      assert.equal(disabledTip.getAttribute('data-disabled'), 'true')
+      assert.equal(disabledButton.disabled, true)
+      roots.act(() => { sessionSource.set({ ...openSession, running: true }) })
+      assert.ok(!getSaveButton())
+      roots.act(() => { setDraftState({ ...empty, attachmentIds: ['image'] }) })
+      assert.equal(assertComposerTooltip().button.disabled, false)
+      setStoredNote('session', null)
+      assert.ok(!getSaveButton())
+      composerRoot.unmount()
     } finally {
+      window.addEventListener = originalAddEventListener
       if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator)
-      else delete globalThis.navigator
+      else Reflect.deleteProperty(globalThis, 'navigator')
     }
 
+    setDraftState(empty)
     const quoted = { ...note, text: '> A quote from the conversation\n\nMy next note', savedAt: 1_795_000_000_000 }
-    window.localStorage.setItem('dsh.closing-note.session', JSON.stringify(quoted))
-    const renderTail = entries.get('conversation.chat.turnTail').component
+    domEnv.localStorage.setItem(keyOf('session'), JSON.stringify(quoted))
+    const tailEntry = ctx.slots.require('conversation.chat.turnTail')
     const tailProps = {
-      turn: { end: { seq: quoted.endSeq } }, sessionId: 'session', t: key => key,
-      useAccess: () => true, useInput: select => select(empty),
-      useSession: select => select(openSession),
+      turn: { end: { seq: quoted.endSeq } },
+      sessionId: 'session',
+      t: (k: string) => k,
+      inputActions: { persistDraft: () => {} },
+      useAccess: () => true,
+      useInput: (select: (v: unknown) => unknown) => select(empty),
+      useSession: (select: (v: unknown) => unknown) => select(openSession),
     }
-    function renderCard() {
-      const sendable = renderTail(tailProps)
-      hookIndex = 0
-      refIndex = 0
-      const card = sendable.type(sendable.props)
-      return card.type(card.props)
+    const tailRoot = roots.mountSlot(tailEntry, { ownerProps: tailProps })
+    const getSection = () => tailRoot.container.querySelector<HTMLElement>('section[data-dsh-session-caesura]')
+    const section = getSection() as HTMLElement & {
+      inert: boolean
+      animate: () => { finished: Promise<void>; cancel: () => void }
     }
-    state.length = 0
-    refs.length = 0
-    currentDraft = empty
-    const section = renderCard()
-    const [, stack, actions] = section.props.children
-    const bubble = stack.props.children[1]
-    assert.equal(bubble.type, publishedUi.UserMessageBubble)
-    assert.equal(bubble.props.children, quoted.text)
-    const [time, copy, rewind, send] = actions.props.children
-    assert.equal(time.props.savedAt, quoted.savedAt)
-    assert.equal(copy.props.children.type, publishedUi.IconCopyOutlineRegular)
-    assert.equal(send.props.children.type, publishedUi.IconSendOutlineRegular)
-    const undo = rewind.props.children.type()
-    assert.equal(undo.type, 'svg')
-    assert.deepEqual(undo.props.children.map(path => path.props.d), ['M4 10h11a5 5 0 0 1 0 10h-3', 'm9 5-5 5 5 5'])
+    assert.ok(section)
+    const bubble = section.querySelector('[data-test-user-bubble]')
+    assert.ok(bubble)
+    assert.equal(bubble.textContent, quoted.text)
+    const time = section.querySelector('time.dsh-cn-time')
+    assert.ok(time)
+    assert.equal(time.getAttribute('datetime'), new Date(quoted.savedAt).toISOString())
+    const copy = section.querySelector<HTMLButtonElement>('button[aria-label="copy"]')
+    const rewind = section.querySelector<HTMLButtonElement>('button[aria-label="rewind"]')
+    const send = section.querySelector<HTMLButtonElement>('button[aria-label="send"]')
+    assert.ok(copy?.querySelector('[data-test-icon="copy"]'))
+    assert.ok(send?.querySelector('[data-test-icon="send"]'))
+    assert.ok(rewind)
+    assert.deepEqual(
+      [...rewind.querySelectorAll('svg path')].map(path => path.getAttribute('d')),
+      ['M4 10h11a5 5 0 0 1 0 10h-3', 'm9 5-5 5 5 5'],
+    )
 
     let reducedMotion = false
-    window.matchMedia = () => ({ matches: reducedMotion })
+    window.matchMedia = () => ({ matches: reducedMotion }) as MediaQueryList
     const motion = Promise.withResolvers<void>()
     let animations = 0
-    const element = {
-      inert: false, dataset: {}, ownerDocument: { activeElement: null }, querySelectorAll: () => [],
-      animate() { animations++; return { finished: motion.promise } },
+    section.animate = () => {
+      animations++
+      return { finished: motion.promise, cancel() {} }
     }
     const result = Promise.withResolvers<{ kind: string }>()
     submission = result.promise
-    section.ref.current = element
-    send.props.onClick({ detail: 1 })
-    send.props.onClick({ detail: 1 })
-    assert.equal(element.inert, true)
+    roots.act(() => {
+      send.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+      send.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+    })
+    assert.equal(section.inert, true)
     assert.equal(animations, 1)
     await tick()
     assert.deepEqual(submissions, [{ text: quoted.text, attachments: [], mode: 'queue' }])
     result.resolve({ kind: 'success' })
     await tick()
-    assert.ok(window.localStorage.getItem(keyOf('session')), 'fast acceptance does not cut off the exit')
-    motion.resolve()
-    await tick()
-    assert.equal(element.dataset.sendHidden, '')
-    assert.equal(window.localStorage.getItem(keyOf('session')), null)
-    assert.equal(renderTail(tailProps), null)
+    assert.ok(domEnv.localStorage.getItem(keyOf('session')), 'fast acceptance does not cut off the exit')
+    await roots.act(async () => {
+      motion.resolve()
+      await tick()
+      await tick()
+    })
+    assert.equal(section.dataset.sendHidden, '')
+    assert.equal(domEnv.localStorage.getItem(keyOf('session')), null)
+    assert.ok(!getSection())
 
     const raw = JSON.stringify(quoted)
-    window.localStorage.setItem(keyOf('session'), raw)
     reducedMotion = true
     const rejected = Promise.withResolvers<{ kind: string }>()
     submission = rejected.promise
-    const retry = renderCard()
-    retry.ref.current = element
-    delete element.dataset.sendHidden
-    retry.props.children[2].props.children[3].props.onClick({ detail: 1 })
-    assert.equal(element.dataset.sendHidden, '')
+    setStoredNote('session', raw)
+    const retrySection = getSection() as HTMLElement & { inert: boolean }
+    assert.ok(retrySection)
+    const retrySend = retrySection.querySelector<HTMLButtonElement>('button[aria-label="send"]')
+    assert.ok(retrySend)
+    roots.act(() => {
+      retrySend.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+    })
+    assert.equal(retrySection.dataset.sendHidden, '')
     assert.equal(animations, 1, 'reduced motion skips animation')
-    rejected.resolve({ kind: 'rejected' })
-    await tick()
-    assert.equal(element.inert, false)
-    assert.equal(element.dataset.sendHidden, undefined)
-    assert.equal(window.localStorage.getItem(keyOf('session')), raw)
-    assert.equal(renderCard().props.children[3].props.children, 'sendFailed')
-    componentEffects.pop()?.()
+    await roots.act(async () => {
+      rejected.resolve({ kind: 'rejected' })
+      await tick()
+      await tick()
+    })
+    assert.equal(retrySection.inert, false)
+    assert.equal(retrySection.dataset.sendHidden, undefined)
+    assert.equal(domEnv.localStorage.getItem(keyOf('session')), raw)
+    assert.equal(retrySection.querySelector('[role="status"]')?.textContent, 'sendFailed')
 
-    effects.reverse().forEach(dispose => dispose())
-    assert.equal(entries.size, 0)
-    assert.equal(dictionaries.size, 0)
-    assert.equal(mountedStyles.size, 0)
+    await roots.unmountAllAsync()
+    await ctx.dispose()
+    ctx.assertClean([draftSource, sessionSource])
+    assert.equal(document.head.querySelectorAll('style').length, 0)
   } finally {
-    delete globalThis.window
-    delete globalThis.document
+    await roots?.unmountAllAsync()
+    await ctx?.dispose()
+    restoreAbort()
+    domEnv.restore()
   }
 })
 
@@ -398,7 +483,7 @@ test('accepts nonempty editable native drafts and guards media changes independe
 })
 
 test('appends to a legacy note, records the latest save time and notifies readers', ({ mock }) => {
-  const storage = fakeStorage()
+  const storage = createMemoryStorage()
   const events = new EventTarget()
   const store = createNoteStore(() => storage, events)
   const legacy = { endSeq: 42, text: `${note.text}\r\n \t\r\n` }
@@ -433,7 +518,7 @@ test('appends to a legacy note, records the latest save time and notifies reader
 })
 
 test('preserves attachment order, quote and reference offsets, and the leading command across appends', () => {
-  const storage = fakeStorage()
+  const storage = createMemoryStorage()
   const store = createNoteStore(() => storage, new EventTarget())
   const image = { id: 1, kind: 'image', name: 'test.png', type: 'image/png' }
   const file = { id: 2, kind: 'file', name: 'test.txt', type: 'text/plain' }
@@ -473,388 +558,196 @@ test('formats closing-note clocks locally and serializes quotes and references w
   assert.equal(bundleText.includes('@deepseek-ai/dsh-client-ui-chat/src'), false)
   assert.equal(bundleText.includes('@deepseek-ai/dsh-client-ui-conversation/src'), false)
 
-  let registration: { id: string; factory: (require: (id: string) => unknown) => { apply: (ctx: unknown) => void } } | undefined
-  globalThis.window = Object.assign(new EventTarget(), {
-    __ModuleLoader__: { load: (entry: typeof registration) => { registration = entry } },
-    localStorage: fakeStorage(),
-    matchMedia: () => ({ matches: true }),
-  }) as unknown as Window & typeof globalThis
-  const mountedStyles: { textContent?: string; remove: () => void }[] = []
-  globalThis.document = Object.assign(new EventTarget(), {
-    createElement: () => {
-      const el = { textContent: '', remove() {} }
-      mountedStyles.push(el)
-      return el
-    },
-    documentElement: { dataset: {} },
-    head: { append: () => {} },
-  }) as unknown as Document
+  const domEnv = installDomEnvironment({ fromUrl: import.meta.url })
+  const { window, document } = domEnv
+  window.matchMedia = () => ({ matches: true }) as MediaQueryList
   try {
-    await import(new URL('../client.js?serialize-check', import.meta.url).href)
-    assert.ok(registration)
-    const effects: Array<() => void> = []
-    const entries = new Map<string, { component: (props: unknown) => unknown }>()
-    const state: unknown[] = []
-    let hookIndex = 0
-    const react = {
-      ...require('react'),
-      useCallback: <T,>(callback: T) => callback,
-      useContext: () => null,
-      useMemo: (create: () => unknown) => create(),
-      useEffect: () => {},
-      useLayoutEffect: () => {},
-      useRef: <T,>(current: T) => ({ current }),
-      useState(initial: unknown) {
-        const index = hookIndex++
-        if (!(index in state)) state[index] = typeof initial === 'function' ? (initial as () => unknown)() : initial
-        return [state[index], (value: unknown) => { state[index] = value }]
-      },
-      useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
-    }
-    const plugin = registration.factory(id => {
-      if (id === 'react') return react
-      if (id === 'react-dom') return { createPortal: (child: unknown) => child }
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') {
-        return {
-          isDarwinDesktop: () => false,
-          UserMessageBubble: () => null,
-          IconCheckOutlineRegular: () => null,
-          IconCopyOutlineRegular: () => null,
-          IconSendOutlineRegular: () => null,
-          Tooltip: ({ children }: { children: unknown }) => children,
-          writeClipboard: async () => true,
-          formatQuoteText: (text: string) => text.split('\n').map(line => `> ${line}`).join('\n'),
-        }
-      }
-      return require(id)
+    let loaded!: ReturnType<typeof loadClientBundle>
+    loaded = loadClientBundle(new URL('../client.js', import.meta.url), {
+      expectedId: '@miorin/dsh-session-caesura',
+      primitiveOverrides: createCaesuraPrimitiveOverrides(
+        (...args: any[]) => loaded.react.createElement(...(args as [any, any?, ...any[]])),
+        document,
+      ),
     })
-    const openSession = { openState: 'open', pendingSubmissions: [], subagent: null }
+    const roots = loaded.createRootManager()
+    const openSession = { openState: 'open', removed: false, pendingSubmissions: [], subagent: null }
     const binding = { sessionId: 's1', ctx: {}, session: { getSnapshot: () => openSession } }
     const submissions: Array<{ text: string; attachments: unknown[]; mode: string }> = []
-    plugin.apply({
-      effect: (install: () => () => void) => effects.push(install()),
-      get: (name: string) => (name === 'inputTriggers' ? {
-        sessionOf: () => ({ serializeReference: async (source: string, ref: string) => `[${source}:${ref}]` }),
-      } : undefined),
-      sessions: { binding: () => binding },
-      conversation: {
-        blocks: { storeFor: () => ({ subscribe: () => {}, getSnapshot: () => undefined }) },
-        input: { for: () => ({ draftSnapshot: empty, state: { getSnapshot: () => empty } }) },
-        sendSession: async (_session: unknown, text: string, attachments: unknown[], mode: string) => {
-          submissions.push({ text, attachments, mode })
-          return { kind: 'success' }
+    const ctx = createTestContext({
+      services: {
+        inputTriggers: {
+          sessionOf: () => ({ serializeReference: async (source: string, ref: string) => `[${source}:${ref}]` }),
         },
-        releaseDraftAttachments: () => {},
-      },
-      slots: {
-        inject: (_name: string, install: () => () => void) => install(),
-        register: (options: { name: string }, component: (props: unknown) => unknown) => {
-          entries.set(options.name, { component })
-          return () => entries.delete(options.name)
+        sessions: { binding: () => binding },
+        conversation: {
+          blocks: { storeFor: () => ({ subscribe: () => () => {}, getSnapshot: () => undefined }) },
+          input: { for: () => ({ draftSnapshot: empty, state: { getSnapshot: () => empty } }) },
+          sendSession: async (_session: unknown, text: string, attachments: unknown[], mode: string) => {
+            submissions.push({ text, attachments, mode })
+            return { kind: 'success' }
+          },
+          releaseDraftAttachments: () => {},
         },
-      },
-      locale: {
-        bind: () => (key: string) => key,
-        register: () => () => {},
       },
     })
-    assert.ok(mountedStyles[0]?.textContent?.includes('\n.dsh-cn-sr {') || mountedStyles[0]?.textContent?.startsWith('.dsh-cn-sr {'))
+    loaded.plugin.apply(ctx)
+    const stylesheetText = document.head.querySelector('style')?.textContent ?? ''
+    assert.ok(stylesheetText.includes('\n.dsh-cn-sr {') || stylesheetText.startsWith('.dsh-cn-sr {'))
     const raw = 'Intro   @a.md!   > first\n> second   '
     const quoteRaw = '> first\n> second'
-    window.localStorage.setItem(keyOf('s1'), JSON.stringify({
+    domEnv.localStorage.setItem(keyOf('s1'), JSON.stringify({
       endSeq: 42,
       text: raw,
       references: [{ offset: 8, length: 6, source: 'file', ref: 'a.md', label: 'a.md', appearance: 'file', clipboardText: '@a.md!' }],
       quotes: [{ offset: 17, length: quoteRaw.length, text: 'first\nsecond' }],
       attachments: [],
     }))
-    const renderTail = entries.get('conversation.chat.turnTail')!.component
-    const sendable = renderTail({
-      turn: { end: { seq: 42 } }, sessionId: 's1', t: (k: string) => k,
-      useAccess: () => true, useInput: (select: (v: unknown) => unknown) => select(empty),
-      useSession: (select: (v: unknown) => unknown) => select(openSession),
-    }) as { type: (p: unknown) => { type: (p: unknown) => { ref: { current: unknown }; props: { children: Array<{ props: { children: Array<{ props: { onClick: (ev: { detail: number }) => void } }> } }> } } }; props: unknown }
-    hookIndex = 0
-    const card = sendable.type(sendable.props)
-    const section = card.type(card.props)
-    section.ref.current = {
-      inert: false, dataset: {}, ownerDocument: { activeElement: null }, querySelectorAll: () => [],
-    }
-    const actionsRow = section.props.children[2]
-    const sendButton = actionsRow.props.children[3]
-    sendButton.props.onClick({ detail: 1 })
-    await new Promise(resolve => setImmediate(resolve))
+    const tailRoot = roots.mountSlot(ctx.slots.require('conversation.chat.turnTail'), {
+      ownerProps: {
+        turn: { end: { seq: 42 } },
+        sessionId: 's1',
+        t: (k: string) => k,
+        inputActions: { persistDraft: () => {} },
+        useAccess: () => true,
+        useInput: (select: (v: unknown) => unknown) => select(empty),
+        useSession: (select: (v: unknown) => unknown) => select(openSession),
+      },
+    })
+    const sendButton = tailRoot.container.querySelector<HTMLButtonElement>('section[data-dsh-session-caesura] button[aria-label="send"]')
+    assert.ok(sendButton)
+    await roots.act(async () => {
+      sendButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+      await new Promise(resolve => setImmediate(resolve))
+    })
     assert.deepEqual(submissions, [{ text: 'Intro   [file:a.md]\n\n> first\n> second', attachments: [], mode: 'queue' }])
-    effects.reverse().forEach(dispose => dispose())
+    await roots.unmountAllAsync()
+    await ctx.dispose()
+    ctx.assertClean()
   } finally {
-    delete (globalThis as { window?: unknown }).window
-    delete (globalThis as { document?: unknown }).document
+    domEnv.restore()
   }
 })
 
 test('hands off tooltips cleanly between native send and rest button across hover, release, focus, and voice activity', async () => {
-  class FakePointerEvent extends Event {
-    pointerType: string
-    relatedTarget: EventTarget | null
-    clientX: number
-    clientY: number
-    constructor(type: string, init: { bubbles?: boolean; cancelable?: boolean; pointerType?: string; relatedTarget?: EventTarget | null; clientX?: number; clientY?: number } = {}) {
-      super(type, init)
-      this.pointerType = init.pointerType ?? 'mouse'
-      this.relatedTarget = init.relatedTarget ?? null
-      this.clientX = init.clientX ?? 0
-      this.clientY = init.clientY ?? 0
-    }
-  }
+  const domEnv = installDomEnvironment({ fromUrl: import.meta.url })
+  const restoreAbort = installJsdomAbortGlobals(domEnv.window)
+  const { window, document } = domEnv
+  document.documentElement.dataset.platform = 'darwin'
+  const TestPointerEvent = makePointerEventClass(window)
+  const originalPointerEvent = Object.getOwnPropertyDescriptor(globalThis, 'PointerEvent')
+  Object.defineProperty(window, 'PointerEvent', { value: TestPointerEvent, configurable: true, writable: true })
+  Object.defineProperty(globalThis, 'PointerEvent', { value: TestPointerEvent, configurable: true, writable: true })
 
-  class FakeElement extends EventTarget {
-    attributes = new Map<string, string>()
-    hovered = false
-    disabled = false
-    visibility = 'visible'
-    display = 'inline-flex'
-    rect = { left: 200, right: 234, top: 100, bottom: 134, width: 34, height: 34 }
-    ownerDocument: unknown = null
-    closestMap = new Map<string, unknown>()
-
-    getAttribute(name: string) { return this.attributes.get(name) ?? null }
-    setAttribute(name: string, value: string) { this.attributes.set(name, value) }
-    removeAttribute(name: string) { this.attributes.delete(name) }
-    hasAttribute(name: string) { return this.attributes.has(name) }
-    matches(selector: string) { return selector === ':hover' ? this.hovered : false }
-    contains(node: unknown) { return node === this }
-    closest(selector: string) { return this.closestMap.get(selector) ?? null }
-    getBoundingClientRect() { return this.rect }
-  }
-
-  class FakeTooltip extends FakeElement {
-    style: { visibility?: string; left?: string; top?: string } = { visibility: 'visible' }
-    firstElementChild: { textContent: string }
-    constructor(text: string) {
-      super()
-      this.firstElementChild = { textContent: text }
-      this.rect = { left: 185, right: 249, top: 68, bottom: 92, width: 64, height: 24 }
-      this.setAttribute('data-portal', 'true')
-    }
-  }
-
-  let registration: { id: string; factory: (require: (id: string) => unknown) => { apply: (ctx: unknown) => void } } | undefined
-  const mountedStyles: { textContent?: string; remove: () => void }[] = []
-  const bodyTooltips: FakeTooltip[] = []
-  const fakeWindow = Object.assign(new EventTarget(), {
-    __ModuleLoader__: { load: (entry: typeof registration) => { registration = entry } },
-    localStorage: fakeStorage(),
-    getComputedStyle: (el: FakeElement) => ({ visibility: el.visibility, display: el.display }),
-  })
-  const fakeDocument = Object.assign(new EventTarget(), {
-    activeElement: null as FakeElement | null,
-    defaultView: fakeWindow,
-    body: {
-      querySelectorAll: () => bodyTooltips.filter(tip => tip.hasAttribute('data-portal') && !tip.hasAttribute('data-pinned')),
-    },
-    createElement: () => {
-      const el = { textContent: '', remove() {} }
-      mountedStyles.push(el)
-      return el
-    },
-    documentElement: { dataset: { platform: 'darwin' } },
-    head: { append: () => {} },
-  })
-  const originalPointerEvent = (globalThis as { PointerEvent?: unknown }).PointerEvent
-  const originalElement = (globalThis as { Element?: unknown }).Element
-  Object.assign(globalThis, {
-    window: fakeWindow,
-    document: fakeDocument,
-    PointerEvent: FakePointerEvent,
-    Element: FakeElement,
-  })
   try {
-    await import(new URL('../client.js?tooltip-handoff', import.meta.url).href)
-    assert.ok(registration)
-
-    const nativeButton = new FakeElement()
-    nativeButton.ownerDocument = fakeDocument
-    nativeButton.setAttribute('aria-label', '发送消息')
-    const restButton = new FakeElement()
-    restButton.ownerDocument = fakeDocument
-    const card = new FakeElement()
-    card.ownerDocument = fakeDocument
-    restButton.closestMap.set('[data-dsh-session-caesura-save]', restButton).set('[data-composer-card]', card)
-    const nativeEvents: Array<{ type: string; relatedTarget: EventTarget | null }> = []
-    const restEvents: Array<{ type: string; relatedTarget: EventTarget | null }> = []
-    nativeButton.addEventListener('pointerout', e => nativeEvents.push({ type: e.type, relatedTarget: (e as FakePointerEvent).relatedTarget }))
-    nativeButton.addEventListener('pointerover', e => nativeEvents.push({ type: e.type, relatedTarget: (e as FakePointerEvent).relatedTarget }))
-    restButton.addEventListener('pointerover', e => restEvents.push({ type: e.type, relatedTarget: (e as FakePointerEvent).relatedTarget }))
-
-    let anchorHidden = false
-    const anchorParent = {
-      closest: (selector: string) => (selector === '[hidden], [inert]' && anchorHidden ? card : null),
-    }
-    const anchorEl = {
-      parentElement: anchorParent,
-      // Mirror `<span hidden />`: anchor.closest('[hidden], [inert]') always matches the anchor itself.
-      closest: (selector: string) => {
-        if (selector === '[data-composer-card]') return card
-        if (selector === '[hidden], [inert]') return anchorEl
-        return null
+    let loaded!: ReturnType<typeof loadClientBundle>
+    loaded = loadClientBundle(new URL('../client.js', import.meta.url), {
+      expectedId: '@miorin/dsh-session-caesura',
+      primitiveOverrides: {
+        ...createCaesuraPrimitiveOverrides(
+          (...args: any[]) => loaded.react.createElement(...(args as [any, any?, ...any[]])),
+          document,
+        ),
+        isDarwinDesktop: () => true,
+        formatQuoteText: (text: string) => text,
       },
-    }
-    ;(card as unknown as { querySelector: (selector: string) => unknown }).querySelector = (selector: string) =>
-      selector.includes('button[aria-busy="false"]') ? nativeButton : null
-
-    const state: unknown[] = []
-    const refs: Array<{ current: unknown }> = []
-    const effectDeps: Array<readonly unknown[] | undefined> = []
-    const effectCleanups: Array<(() => void) | undefined> = []
-    const layoutDeps: Array<readonly unknown[] | undefined> = []
-    const layoutCleanups: Array<(() => void) | undefined> = []
-    let hookIndex = 0
-    let refIndex = 0
-    let effectIndex = 0
-    let layoutIndex = 0
-    let pendingEffects: Array<() => void> = []
-    let pendingLayouts: Array<() => void> = []
-    const depsChanged = (prev: readonly unknown[] | undefined, next: readonly unknown[] | undefined) =>
-      prev === undefined || next === undefined || prev.length !== next.length || prev.some((v, i) => !Object.is(v, next[i]))
-
-    const react = {
-      ...require('react'),
-      useCallback: <T,>(callback: T) => callback,
-      useContext: () => null,
-      useMemo: (create: () => unknown) => create(),
-      useRef: <T,>(current: T) => {
-        const index = refIndex++
-        if (!(index in refs)) refs[index] = { current }
-        return refs[index]
-      },
-      useState(initial: unknown) {
-        const index = hookIndex++
-        if (!(index in state)) state[index] = typeof initial === 'function' ? (initial as () => unknown)() : initial
-        return [state[index], (value: unknown) => { state[index] = value }]
-      },
-      useLayoutEffect(install: () => (() => void) | void, deps?: readonly unknown[]) {
-        const index = layoutIndex++
-        if (depsChanged(layoutDeps[index], deps)) {
-          layoutDeps[index] = deps
-          pendingLayouts.push(() => {
-            layoutCleanups[index]?.()
-            const cleanup = install()
-            layoutCleanups[index] = typeof cleanup === 'function' ? cleanup : undefined
-          })
-        }
-      },
-      useEffect(install: () => (() => void) | void, deps?: readonly unknown[]) {
-        const index = effectIndex++
-        if (depsChanged(effectDeps[index], deps)) {
-          effectDeps[index] = deps
-          pendingEffects.push(() => {
-            effectCleanups[index]?.()
-            const cleanup = install()
-            effectCleanups[index] = typeof cleanup === 'function' ? cleanup : undefined
-          })
-        }
-      },
-      useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
-    }
-
-    const TooltipStub = ({ children }: { children: unknown }) => children
-    const plugin = registration.factory(id => {
-      if (id === 'react') return react
-      if (id === 'react-dom') return { createPortal: (child: unknown) => child }
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') {
-        return {
-          isDarwinDesktop: () => true,
-          UserMessageBubble: () => null,
-          IconCheckOutlineRegular: () => null,
-          IconCopyOutlineRegular: () => null,
-          IconSendOutlineRegular: () => null,
-          Tooltip: TooltipStub,
-          writeClipboard: async () => true,
-          formatQuoteText: (text: string) => text,
-        }
-      }
-      return require(id)
     })
-
-    const effects: Array<() => void> = []
-    const entries = new Map<string, { component: (props: unknown) => unknown }>()
-    const openSession = { openState: 'open', running: false, pendingSubmissions: [], subagent: null }
-    plugin.apply({
-      effect: (install: () => () => void) => effects.push(install()),
-      get: () => undefined,
-      sessions: { binding: () => ({ sessionId: 's1', ctx: {}, session: { getSnapshot: () => openSession } }) },
-      conversation: {
-        blocks: { storeFor: () => ({ subscribe: () => {}, getSnapshot: () => undefined }) },
-        input: { for: () => ({ draftSnapshot: draft, state: { getSnapshot: () => ({ ...draft, queue: [] }) } }) },
-        resolveDraftAttachments: () => [],
-        releaseDraftAttachments: () => {},
-      },
-      slots: {
-        inject: (_name: string, install: () => () => void) => install(),
-        register: (options: { name: string }, component: (props: unknown) => unknown) => {
-          entries.set(options.name, { component })
-          return () => entries.delete(options.name)
+    const h = loaded.react.createElement.bind(loaded.react)
+    const roots = loaded.createRootManager()
+    const openSession = { openState: 'open', removed: false, running: false, pendingSubmissions: [], subagent: null }
+    const ctx = createTestContext({
+      services: {
+        sessions: { binding: () => ({ sessionId: 's1', ctx: {}, session: { getSnapshot: () => openSession } }) },
+        conversation: {
+          blocks: { storeFor: () => ({ subscribe: () => () => {}, getSnapshot: () => undefined }) },
+          input: { for: () => ({ draftSnapshot: draft, state: { getSnapshot: () => ({ ...draft, queue: [] }) } }) },
+          resolveDraftAttachments: () => [],
+          releaseDraftAttachments: () => {},
         },
       },
-      locale: { bind: () => (k: string) => k, register: () => () => {} },
+    })
+    loaded.plugin.apply(ctx)
+
+    const entry = ctx.slots.require('conversation.input.right')
+    const ownerProps = {
+      sessionId: 's1',
+      t: (k: string) => k,
+      inputActions: { persistDraft: () => {} },
+      useChat: (s: (v: unknown) => unknown) => s({
+        timeline: { turnOrder: ['t1'], turns: new Map([['t1', { end: { seq: 1 } }]]) },
+      }),
+      useSession: (s: (v: unknown) => unknown) => s(openSession),
+      useAccess: () => true,
+      useProjection: () => undefined,
+      useInput: (s: (v: unknown) => unknown) => s({ ...draft, queue: [] }),
+    }
+    const makeTree = (anchorHidden: boolean) => h(
+      'div',
+      { 'data-composer-card': '' },
+      h('div', null, h('div', null, h('button', { type: 'button', 'aria-busy': 'false', 'aria-label': '发送消息' }))),
+      h('div', { 'data-standard-controls': '', hidden: anchorHidden }, loaded.createSlotElement(entry, { ownerProps })),
+    )
+
+    const mounted = roots.mount(makeTree(false))
+    const card = mounted.container.querySelector<HTMLElement>('[data-composer-card]')!
+    const nativeButton = card.querySelector<HTMLButtonElement>(':scope > div > div > button[aria-busy="false"]')!
+    let nativeHovered = false
+    setHoverMatcher(nativeButton, () => nativeHovered)
+    nativeButton.getBoundingClientRect = () => createMouseRect(200, 100, 234, 134)
+
+    const nativeEvents: Array<{ type: string; relatedTarget: EventTarget | null }> = []
+    const restEvents: Array<{ type: string; relatedTarget: EventTarget | null }> = []
+    nativeButton.addEventListener('pointerout', e => {
+      nativeEvents.push({ type: e.type, relatedTarget: (e as MouseEvent).relatedTarget })
+    })
+    nativeButton.addEventListener('pointerover', e => {
+      nativeEvents.push({ type: e.type, relatedTarget: (e as MouseEvent).relatedTarget })
+    })
+    card.addEventListener('pointerover', e => {
+      const target = e.target instanceof window.Element ? e.target : null
+      if (target?.closest('[data-dsh-session-caesura-save]')) {
+        restEvents.push({ type: e.type, relatedTarget: (e as MouseEvent).relatedTarget })
+      }
     })
 
-    const SaveButton = entries.get('conversation.input.right')!.component
-    let currentTooltipEl: { type: unknown; props: { label: string; delayMs: number; disabled: boolean; children: { ref: { current: unknown }; props: { onPointerEnter: () => void; onPointerLeave: () => void } } } } | null = null
-
-    function flushRender() {
-      for (let pass = 0; pass < 4; pass++) {
-        hookIndex = 0
-        refIndex = 0
-        effectIndex = 0
-        layoutIndex = 0
-        pendingLayouts = []
-        pendingEffects = []
-        const tree = SaveButton({
-          sessionId: 's1', t: (k: string) => k,
-          inputActions: { persistDraft: () => {} },
-          useChat: (s: (v: unknown) => unknown) => s({ timeline: { turnOrder: ['t1'], turns: new Map([['t1', { end: { seq: 1 } }]]) } }),
-          useSession: (s: (v: unknown) => unknown) => s(openSession),
-          useAccess: () => true,
-          useProjection: () => undefined,
-          useInput: (s: (v: unknown) => unknown) => s({ ...draft, queue: [] }),
-        }) as { props: { children: [{ ref: { current: unknown } }, { props: { children: [typeof currentTooltipEl] } } | false] } }
-        tree.props.children[0].ref.current = anchorEl
-        currentTooltipEl = tree.props.children[1] ? (tree.props.children[1].props.children[0] || null) : null
-        if (currentTooltipEl !== null) currentTooltipEl.props.children.ref.current = restButton
-        else if (refs[3]) refs[3].current = null
-        const layouts = pendingLayouts
-        const passive = pendingEffects
-        for (const fn of layouts) fn()
-        for (const fn of passive) fn()
-        if (layouts.length === 0 && passive.length === 0) break
-      }
-      return currentTooltipEl
+    const getRestButton = () => card.querySelector<HTMLButtonElement>('[data-dsh-session-caesura-save]')
+    const getRestTooltip = () => getRestButton()?.closest<HTMLElement>('[data-test-tooltip]') ?? null
+    const makeTooltip = (text: string) => {
+      const tip = document.createElement('div')
+      tip.setAttribute('role', 'tooltip')
+      tip.setAttribute('data-portal', 'true')
+      tip.style.visibility = 'visible'
+      const span = document.createElement('span')
+      span.textContent = text
+      tip.append(span)
+      tip.getBoundingClientRect = () => createMouseRect(185, 68, 249, 92)
+      document.body.append(tip)
+      return tip
     }
-
     const sendKey = (type: 'keydown' | 'keyup', init: { key: string; metaKey?: boolean }) => {
-      fakeWindow.dispatchEvent(Object.assign(new Event(type), {
-        key: init.key, metaKey: init.metaKey ?? false, ctrlKey: false, altKey: false, shiftKey: false,
-        getModifierState: () => false,
-      }))
+      const event = new window.KeyboardEvent(type, {
+        key: init.key,
+        metaKey: init.metaKey ?? false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+      })
+      roots.act(() => { window.dispatchEvent(event) })
     }
 
-    assert.equal(flushRender(), null)
+    assert.ok(!getRestButton())
 
     // 1. Stationary pointer with visible native tooltip -> holding Mod hands off with delayMs=0.
-    const nativeTip = new FakeTooltip('发送消息')
-    bodyTooltips.push(nativeTip)
-    nativeButton.hovered = true
-    const overNative = new FakePointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', clientX: 215, clientY: 115 })
-    Object.defineProperty(overNative, 'target', { value: nativeButton })
-    card.dispatchEvent(overNative)
+    const nativeTip = makeTooltip('发送消息')
+    nativeHovered = true
+    nativeButton.dispatchEvent(new TestPointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', clientX: 215, clientY: 115 }))
+    nativeEvents.length = 0
 
     sendKey('keydown', { key: 'Meta' })
-    const instantTip = flushRender()
+    const instantTip = getRestTooltip()
     assert.ok(instantTip)
-    assert.equal(instantTip.type, TooltipStub)
-    assert.equal(instantTip.props.label, 'save')
-    assert.equal(instantTip.props.delayMs, 0)
+    assert.equal(instantTip.getAttribute('data-label'), 'save')
+    assert.equal(instantTip.getAttribute('data-delay-ms'), '0')
     assert.deepEqual(nativeEvents, [{ type: 'pointerout', relatedTarget: null }])
     assert.deepEqual(restEvents, [{ type: 'pointerover', relatedTarget: null }])
 
@@ -862,66 +755,67 @@ test('hands off tooltips cleanly between native send and rest button across hove
     nativeEvents.length = 0
     restEvents.length = 0
     sendKey('keyup', { key: 'Meta', metaKey: true })
-    assert.equal(flushRender(), null)
+    assert.ok(!getRestButton())
     assert.deepEqual(nativeEvents, [{ type: 'pointerover', relatedTarget: null }])
 
     // 3. Pending hover (no visible native tooltip yet) withdraws native timer and keeps normal delayMs=500.
-    bodyTooltips.length = 0
+    nativeTip.remove()
     nativeEvents.length = 0
     restEvents.length = 0
     sendKey('keydown', { key: 'Meta' })
-    const delayedTip = flushRender()
-    assert.ok(delayedTip)
-    assert.equal(delayedTip.props.delayMs, 500)
+    const delayedTip = getRestTooltip()
+    const delayedRest = getRestButton()
+    assert.ok(delayedTip && delayedRest)
+    assert.equal(delayedTip.getAttribute('data-delay-ms'), '500')
     assert.deepEqual(nativeEvents, [{ type: 'pointerout', relatedTarget: null }])
     assert.deepEqual(restEvents, [{ type: 'pointerover', relatedTarget: null }])
 
     // Moving pointer away before releasing Mod does NOT dispatch reverse handoff to native button.
     nativeEvents.length = 0
-    nativeButton.hovered = false
-    const leaveRest = new FakePointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: null })
-    Object.defineProperty(leaveRest, 'target', { value: restButton })
-    card.dispatchEvent(leaveRest)
-    delayedTip.props.children.props.onPointerLeave()
+    nativeHovered = false
+    roots.act(() => {
+      delayedRest.dispatchEvent(new TestPointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: null }))
+    })
     sendKey('keyup', { key: 'Meta', metaKey: true })
-    assert.equal(flushRender(), null)
+    assert.ok(!getRestButton())
     assert.deepEqual(nativeEvents, [])
 
     // 4. Preserved keyboard focus on native send button updates native focus tooltip and hides duplicates on rest hover.
-    fakeDocument.activeElement = nativeButton
-    const focusTip = new FakeTooltip('发送消息')
-    bodyTooltips.push(focusTip)
+    nativeButton.focus()
+    const focusTip = makeTooltip('发送消息')
     sendKey('keydown', { key: 'Meta' })
-    const focusedRestTip = flushRender()
-    assert.ok(focusedRestTip)
+    const focusedRest = getRestButton()
+    assert.ok(focusedRest)
     assert.equal(focusTip.getAttribute('data-dsh-session-caesura-tip'), 'save')
     assert.equal(focusTip.getAttribute('data-dsh-session-caesura-tip-hidden'), null)
-    focusedRestTip.props.children.props.onPointerEnter()
+    roots.act(() => {
+      focusedRest.dispatchEvent(new TestPointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: null }))
+    })
     assert.equal(focusTip.getAttribute('data-dsh-session-caesura-tip'), null)
     assert.equal(focusTip.getAttribute('data-dsh-session-caesura-tip-hidden'), '')
-    focusedRestTip.props.children.props.onPointerLeave()
+    roots.act(() => {
+      focusedRest.dispatchEvent(new TestPointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: null }))
+    })
     assert.equal(focusTip.getAttribute('data-dsh-session-caesura-tip'), 'save')
     assert.equal(focusTip.getAttribute('data-dsh-session-caesura-tip-hidden'), null)
 
     // Voice recording hides !append rest button and must clear the focus tooltip override.
-    anchorHidden = true
-    flushRender()
+    mounted.rerender(makeTree(true))
     assert.equal(focusTip.getAttribute('data-dsh-session-caesura-tip'), null)
     assert.equal(focusTip.getAttribute('data-dsh-session-caesura-tip-hidden'), null)
-    anchorHidden = false
+    mounted.rerender(makeTree(false))
     sendKey('keyup', { key: 'Meta', metaKey: true })
-    flushRender()
 
-    for (const cleanup of effectCleanups) cleanup?.()
-    for (const cleanup of layoutCleanups) cleanup?.()
-    effects.reverse().forEach(dispose => dispose())
-    assert.ok(mountedStyles[0]?.textContent?.includes('data-dsh-session-caesura-tip'))
+    const stylesheetText = document.head.querySelector('style')?.textContent ?? ''
+    assert.ok(stylesheetText.includes('data-dsh-session-caesura-tip'))
+    await roots.unmountAllAsync()
+    await ctx.dispose()
+    ctx.assertClean()
+    assert.equal(document.head.querySelectorAll('style').length, 0)
   } finally {
-    delete (globalThis as { window?: unknown }).window
-    delete (globalThis as { document?: unknown }).document
-    if (originalPointerEvent !== undefined) (globalThis as { PointerEvent?: unknown }).PointerEvent = originalPointerEvent
-    else delete (globalThis as { PointerEvent?: unknown }).PointerEvent
-    if (originalElement !== undefined) (globalThis as { Element?: unknown }).Element = originalElement
-    else delete (globalThis as { Element?: unknown }).Element
+    if (originalPointerEvent !== undefined) Object.defineProperty(globalThis, 'PointerEvent', originalPointerEvent)
+    else Reflect.deleteProperty(globalThis, 'PointerEvent')
+    restoreAbort()
+    domEnv.restore()
   }
 })
