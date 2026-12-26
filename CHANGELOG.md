@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 — 2026-12-26
+
+- Support the DSH 0.4.0 release line.
+
 ## 0.1.6 — 2026-12-22
 
 - Add the `/closing-note` slash command to save or append a closing note, including direct input followed
