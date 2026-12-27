@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { CommandUiContract } from '@deepseek-ai/dsh-client-ui-commands/client'
+import type { CommandUiContract } from '@deepseek-ai/dsh-client-commands/client'
 import type { DraftSnapshot, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { canSaveDraft, directCommandPrefix, stripTrailingCommand, type ClosingNote } from '../lib/notes.js'
 import { composerOpen, resolveComposer } from './composer.js'

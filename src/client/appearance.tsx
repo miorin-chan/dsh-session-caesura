@@ -27,7 +27,7 @@ export const styles = `
 }
 .dsh-cn-stack {
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
-  min-width: 0; max-width: min(calc(var(--dsh-chat-content-width, 748px) * 0.702), 82%);
+  min-width: 0; max-width: min(var(--dsh-chat-bubble-max-width, calc(748px * 0.702)), 82%);
 }
 .dsh-cn-time {
   padding-right: 12px; font-size: var(--dsh-content-font-size-secondary, 13px);
