@@ -554,9 +554,8 @@ test('formats closing-note clocks locally and serializes quotes and references w
   assert.equal(formatMessageClock(sameYear, clockT, sameDay), '4/2 18:40')
   assert.equal(formatMessageClock(priorYear, clockT, sameDay), '2025-12-31 23:59')
 
-  const bundleText = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-  assert.equal(bundleText.includes('@deepseek-ai/dsh-client-ui-chat/src'), false)
-  assert.equal(bundleText.includes('@deepseek-ai/dsh-client-ui-conversation/src'), false)
+  const { sources } = JSON.parse(await readFile(new URL('../client.js.map', import.meta.url), 'utf8')) as { sources: string[] }
+  assert.deepEqual(sources.filter(path => /@deepseek-ai\/dsh-client-ui-(chat|conversation)\/src/.test(path)), [])
 
   const domEnv = installDomEnvironment({ fromUrl: import.meta.url })
   const { window, document } = domEnv
