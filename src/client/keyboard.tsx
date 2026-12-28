@@ -1,6 +1,11 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PropsWithChildren } from 'react'
 import { isDarwinDesktop } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  isComposingEvent,
+  isPrimaryModifier,
+  observePrimaryModifier as observeSharedPrimaryModifier,
+} from '@miorin/dsh-client-micro-ui/keyboard'
 
 interface SaveAction {
   readonly anchor: HTMLElement
@@ -28,48 +33,11 @@ export type ModifierEvent = Pick<globalThis.KeyboardEvent | globalThis.MouseEven
 }
 
 export function primaryModifier(event: ModifierEvent): boolean {
-  const desktop = document.documentElement.dataset.platform
-  const mac = desktop === undefined ? /mac|iphone|ipad/iu.test(navigator.platform) : isDarwinDesktop()
-  // A modifier key's own keydown can omit its flag, and keyup can retain it on some inputs.
-  const keyState = (key: string, flag: boolean) => (event.key === key ? event.type === 'keydown' : flag)
-  const meta = keyState('Meta', event.metaKey)
-  const ctrl = keyState('Control', event.ctrlKey)
-  const alt = keyState('Alt', event.altKey)
-  const shift = keyState('Shift', event.shiftKey)
-  const altGraph = event.key === 'AltGraph' ? event.type === 'keydown' : event.getModifierState?.('AltGraph') === true
-  return (mac ? meta && !ctrl : ctrl && !meta) && !alt && !shift && !altGraph
+  return isPrimaryModifier(event, { isDarwinDesktop })
 }
 
 export function observePrimaryModifier(onChange: (held: boolean) => void) {
-  let held = false
-  const set = (next: boolean) => {
-    if (held === next) return
-    held = next
-    onChange(next)
-  }
-  const onKey = (event: globalThis.KeyboardEvent) => set(primaryModifier(event))
-  // Reconcile stuck modifier state (e.g. OS hotkey swallowed keyup without blurring) on pointer input.
-  const onPointer = (event: MouseEvent) => {
-    if (held && !primaryModifier(event)) set(false)
-  }
-  const reset = () => set(false)
-  const controller = new AbortController()
-  const { signal } = controller
-  window.addEventListener('keydown', onKey, { capture: true, passive: true, signal })
-  window.addEventListener('keyup', onKey, { capture: true, passive: true, signal })
-  window.addEventListener('pointermove', onPointer, { capture: true, passive: true, signal })
-  window.addEventListener('pointerdown', onPointer, { capture: true, passive: true, signal })
-  window.addEventListener('mousedown', onPointer, { capture: true, passive: true, signal })
-  window.addEventListener('blur', reset, { signal })
-  window.addEventListener('focus', reset, { signal })
-  document.addEventListener('visibilitychange', reset, { signal })
-  return {
-    reset,
-    dispose() {
-      controller.abort()
-      held = false
-    },
-  }
+  return observeSharedPrimaryModifier(onChange, { isDarwinDesktop })
 }
 
 export function ComposerKeyboardFrame({ children }: PropsWithChildren) {
@@ -83,7 +51,7 @@ export function ComposerKeyboardFrame({ children }: PropsWithChildren) {
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     if (event.key !== 'Enter' || (event.metaKey && event.ctrlKey)
       || event.altKey || event.shiftKey || event.getModifierState('AltGraph')
-      || event.repeat || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
+      || event.repeat || event.defaultPrevented || isComposingEvent(event)) return
     const editor = event.target
     if (!(editor instanceof HTMLElement) || editor !== editor.ownerDocument.activeElement
       || !editor.matches(composerEditor) || !event.currentTarget.contains(editor)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal } from '@miorin/dsh-client-micro-ui/portal'
+import { mountPluginStyle } from '@miorin/dsh-client-micro-ui/style'
 // DSH 0.2.2-rc.5 shares these exports from @deepseek-ai/dsh-client-ui-primitives src/index.ts.
 import {
   IconCheckOutlineRegular, IconCopyOutlineRegular, IconSendOutlineRegular, Tooltip, UserMessageBubble,
@@ -65,9 +66,7 @@ export function apply(ctx: Context): void {
     void commandFiber?.dispose?.()
   }, `${namespace}: stores and command`)
   ctx.effect(() => {
-    const stylesheet = document.createElement('style')
-    stylesheet.textContent = styles
-    document.head.append(stylesheet)
+    const unmountStyle = mountPluginStyle(namespace, styles)
     const chatText = ctx.locale.bind('chat')
     const unregisterFrame = ctx.slots.inject(frameSlot, () => ctx.slots.register({
       name: frameSlot, id: namespace,
@@ -82,7 +81,7 @@ export function apply(ctx: Context): void {
       unregisterTail()
       unregisterInput()
       unregisterFrame()
-      stylesheet.remove()
+      unmountStyle()
     }
 
     function useNote(sessionId: string) {

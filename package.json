@@ -79,6 +79,7 @@
     "@deepseek-ai/dsh-client-ui-renderer": "0.4.0-rc.1",
     "@deepseek-ai/dsh-client-ui-session": "0.4.0-rc.1",
     "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.1",
+    "@miorin/dsh-client-micro-ui": "link:../../packages/dsh-client-micro-ui",
     "@miorin/dsh-plugin-test-kit": "0.1.1",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",

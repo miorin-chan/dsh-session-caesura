@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEventHandler, type ReactNode } from 'react'
+import { prefersReducedMotion } from '@miorin/dsh-client-micro-ui/media'
 import { Tooltip, writeClipboard, type TooltipSide } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   formatMessageClock, msUntilNextLocalMidnight, startOfLocalDay, type ClockTranslate,
@@ -138,7 +139,7 @@ export function beginNoteExit(card: HTMLElement) {
   for (const media of card.querySelectorAll<HTMLMediaElement>('audio, video')) {
     if (!media.paused) media.pause()
   }
-  const animation = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? undefined : card.animate([
+  const animation = prefersReducedMotion() ? undefined : card.animate([
     { opacity: 1, transform: 'translateY(0)' },
     { opacity: 0, transform: 'translateY(-4px)' },
   ], { duration: 140, easing: 'ease-out', fill: 'forwards' })
