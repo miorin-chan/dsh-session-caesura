@@ -1,6 +1,18 @@
 {
   "version": 1,
   "owner": "@miorin/dsh-session-caesura",
+  "flags": {
+    "significantWorkflowChange": {
+      "en": "After a turn ends, Mod+Enter saves your draft as a closing note in this browser. Enter then appends to the note. To send it to the model, click Send below the note.",
+      "zh": "一轮结束后，Mod+Enter 会把草稿存为当前浏览器里的结语，不会发给模型。此后按 Enter 会追加到结语。要发给模型，点结语下方的「发送」。",
+      "ja": "ターン終了後に Mod+Enter を押すと、下書きがこのブラウザーに締めくくりメモとして保存されます。以降は Enter で追記します。モデルに送るにはメモの下の「送信」をクリックします。",
+      "de": "Nach einer Runde speichert Mod+Enter Ihren Entwurf als Abschlussnotiz in diesem Browser. Danach fügt Enter der Notiz weiteren Text hinzu. Um sie an das Modell zu schicken, klicken Sie unter der Notiz auf „Senden“.",
+      "es": "Al terminar un turno, Mod+Enter guarda el borrador como nota de cierre en este navegador. Después, Enter añade texto a la nota. Para enviarla al modelo, haga clic en «Enviar» debajo de la nota.",
+      "fr": "Après un tour, Mod+Enter enregistre le brouillon comme note de fin dans ce navigateur. Ensuite, Entrée complète la note. Pour la transmettre au modèle, cliquez sur « Envoyer » sous la note.",
+      "pt": "Após um turno, Mod+Enter salva o rascunho como nota de encerramento neste navegador. Depois, Enter acrescenta texto à nota. Para enviá-la ao modelo, clique em “Enviar” abaixo da nota.",
+      "ru": "После завершения хода Mod+Enter сохраняет черновик в этом браузере как заключительную заметку. Затем Enter дополняет заметку. Чтобы передать её модели, нажмите «Отправить» под заметкой."
+    }
+  },
   "items": [
     {
       "id": "enabled",
