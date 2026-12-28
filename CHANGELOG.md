@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8 — 2026-12-28
+
+- Size closing notes using the maximum chat bubble width set by DSH.
+- Minify the client bundle and generate a source map for debugging.
+
 ## 0.1.7 — 2026-12-26
 
 - Support the DSH 0.4.0 release line.
