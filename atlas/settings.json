@@ -2,7 +2,7 @@
   "version": 1,
   "owner": "@miorin/dsh-session-caesura",
   "flags": {
-    "significantWorkflowChange": {
+    "workflowImpact": {
       "en": "After a turn ends, Mod+Enter saves your draft as a closing note in this browser. Enter then appends to the note. To send it to the model, click Send below the note.",
       "zh": "一轮结束后，Mod+Enter 会把草稿存为当前浏览器里的结语，不会发给模型。此后按 Enter 会追加到结语。要发给模型，点结语下方的「发送」。",
       "ja": "ターン終了後に Mod+Enter を押すと、下書きがこのブラウザーに締めくくりメモとして保存されます。以降は Enter で追記します。モデルに送るにはメモの下の「送信」をクリックします。",
