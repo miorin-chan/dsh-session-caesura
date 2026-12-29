@@ -6,7 +6,7 @@ import {
   installDomEnvironment,
   loadClientBundle,
 } from '@miorin/dsh-plugin-test-kit'
-import { directCommandPrefix, stripTrailingCommand } from '../lib/notes.js'
+import { stripTrailingCommand } from '../lib/notes.js'
 
 const keyOf = (session: string) => `dsh.closing-note.${session}`
 const emptyDraft = () => ({ draft: '', draftRev: 0, phase: 'plain', attachmentIds: [], occurrences: [], queue: [] })
@@ -152,12 +152,10 @@ test('registers the closing-note command and saves or appends drafts with locali
 })
 
 test('direct command syntax strips only a trailing command token', () => {
-  assert.equal(directCommandPrefix('正文/closing-note', '/closing-note'), '正文')
-  assert.equal(directCommandPrefix('hello/closing-note', '/closing-note'), 'hello')
-  assert.equal(directCommandPrefix('正文 /closing-note', '/closing-note'), undefined)
-  assert.equal(directCommandPrefix('正文，/closing-note', '/closing-note'), undefined)
-  assert.equal(directCommandPrefix('/closing-note', '/closing-note'), undefined)
-  assert.equal(directCommandPrefix('正文/closing', '/closing-note'), undefined)
+  for (const prefix of ['正文', 'hello', '正文 ', '正文，', '']) {
+    assert.equal(stripTrailingCommand({ text: `${prefix}/closing-note`, references: [] }, '/closing-note')?.text, prefix)
+  }
+  assert.equal(stripTrailingCommand({ text: '正文/closing', references: [] }, '/closing-note'), undefined)
   assert.deepEqual(
     stripTrailingCommand({
       text: '正文/closing-note',

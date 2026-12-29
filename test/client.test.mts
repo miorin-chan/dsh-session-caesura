@@ -91,6 +91,147 @@ function installJsdomAbortGlobals(win: Window & typeof globalThis): () => void {
   }
 }
 
+for (const transportFirst of [true, false]) {
+  test(`private saves stay local with a ${transportFirst ? 'previously' : 'later'} registered send handler`, async t => {
+    const dom = installDomEnvironment({ fromUrl: import.meta.url })
+    const { window, document, localStorage } = dom
+    const restoreAbort = installJsdomAbortGlobals(window)
+    const loaded = loadClientBundle(new URL('../client.js', import.meta.url), {
+      primitiveOverrides: { isDarwinDesktop: () => document.documentElement.dataset.platform === 'darwin' },
+    })
+    const roots = loaded.createRootManager()
+    const h = loaded.react.createElement.bind(loaded.react)
+    const input = createObservableSource({ ...draft, draftRev: 0, queue: [] })
+    const setDraft = (text: string) => input.set(prev => ({ ...prev, draft: text, draftRev: prev.draftRev + 1 }))
+    const open = { openState: 'open', removed: false, running: false, pendingSubmissions: [], subagent: null }
+    const binding = { sessionId: 's', ctx: {}, session: { getSnapshot: () => open } }
+    const notices: string[] = []
+    const shell = {
+      state: input, setDraft,
+      get draftSnapshot() { return { text: input.getSnapshot().draft, references: [] } },
+      notify: (level: string) => notices.push(level),
+    }
+    const chat = { timeline: { turnOrder: [] as number[], turns: new Map([[1, { end: { seq: 42 } }]]) } }
+    const ctx = createTestContext({ services: {
+      uiConversation: { binding: () => ({ snapshot: { getSnapshot: () => ({ views: new Map([['chat', chat]]) }) } }) },
+      sessions: { binding: () => binding },
+      conversation: {
+        blocks: { storeFor: () => ({ subscribe: () => () => {}, getSnapshot: () => undefined }) },
+        input: { for: () => shell }, resolveDraftAttachments: () => [], releaseDraftAttachments: () => {},
+      },
+    } })
+    t.after(async () => {
+      await roots.unmountAllAsync()
+      await ctx.dispose()
+      restoreAbort()
+      dom.restore()
+    })
+    const forwarded: string[] = []
+    // Like ACP, a transport can own a default-order capture layer and a portaled primary action.
+    const forward = () => forwarded.push(input.getSnapshot().draft)
+    const registerTransport = () => ctx.slots.register({ name: 'conversation.hero.frame', id: 'send' },
+      ({ children }) => h('div', { onKeyDownCapture: forward }, children))
+    if (transportFirst) registerTransport()
+    loaded.plugin.apply(ctx)
+    if (!transportFirst) registerTransport()
+    const props = {
+      sessionId: 's', inputActions: { persistDraft() {} }, t: (key: string) => key,
+      useAccess: () => true, useProjection: () => undefined,
+      useChat: select => select(chat), useSession: select => select(open),
+      useInput: select => select(loaded.react.useSyncExternalStore(input.subscribe, input.getSnapshot)),
+    }
+    const card = h('div', { 'data-composer-card': '' },
+      h('div', { contentEditable: true, 'data-composer-input': '' }),
+      h('div', null, h('div', null,
+        loaded.createSlotElement(ctx.slots.require('conversation.input.right'), { ownerProps: props }),
+        h('button', { 'aria-busy': false, 'data-acp-primary': '', onClick: forward }))),
+    )
+    const layers = ctx.slots.entriesOfSlot('conversation.hero.frame')
+    const tree = roots.mount(layers.reduceRight((child, entry) => h(entry.component, null, child), card))
+    const editor = tree.container.querySelector<HTMLElement>('[data-composer-input]')!
+    const primary = tree.container.querySelector<HTMLButtonElement>('[data-acp-primary]')!
+    const read = () => JSON.parse(localStorage.getItem(keyOf('s')) ?? 'null')?.text
+    const enter = (init: KeyboardEventInit = {}, target = editor) => {
+      const event = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })
+      target.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    editor.focus()
+    const mod = transportFirst ? { metaKey: true } : { ctrlKey: true }
+    document.documentElement.dataset.platform = transportFirst ? 'darwin' : 'win32'
+    roots.act(() => { assert.equal(enter(), false) })
+    assert.deepEqual(forwarded, [draft.draft])
+    forwarded.length = 0
+    // On a blank Hero there is no completed turn. A direct command or one pasted
+    // without an active native menu must be refused, never sent as a prompt.
+    for (const text of ['private/closing-note', 'private /closing-note', '/closing-note']) {
+      roots.act(() => setDraft(text))
+      await roots.act(async () => { assert.equal(enter(), true) })
+      assert.equal(input.getSnapshot().draft, text)
+      assert.equal(notices.pop(), 'error')
+      assert.equal(read(), undefined)
+      assert.deepEqual(forwarded, [])
+    }
+    chat.timeline.turnOrder.push(1)
+    roots.act(() => setDraft(draft.draft))
+    await roots.act(async () => {
+      assert.equal(enter(mod), true)
+      assert.deepEqual(forwarded, [], 'the private save must precede the transport capture layer')
+      assert.equal(enter(), true, 'a second Enter cannot leak a private draft while the save is pending')
+    })
+    assert.equal(read(), draft.draft)
+    assert.equal(input.getSnapshot().draft, '')
+    roots.act(() => setDraft('append'))
+    await roots.act(async () => { assert.equal(enter(), true) })
+    roots.act(() => setDraft('私密/closing-note'))
+    await roots.act(async () => { assert.equal(enter(), true) })
+    assert.equal(read(), `${draft.draft}\n\nappend\n\n私密`)
+    assert.deepEqual(forwarded, [])
+    roots.act(() => setDraft(''))
+    roots.act(() => { assert.equal(enter(mod), false, 'an empty composer leaves queue actions to its owner') })
+    assert.deepEqual(forwarded, [''])
+    forwarded.length = 0
+    roots.act(() => setDraft('keep this'))
+    const before = read()
+    localStorage.setBlocked({ write: true })
+    await roots.act(async () => { assert.equal(enter(), true) })
+    assert.equal(read(), before)
+    assert.equal(input.getSnapshot().draft, 'keep this')
+    assert.ok(tree.container.querySelector('[role="alert"]'))
+    assert.deepEqual(forwarded, [])
+    localStorage.setBlocked(false)
+    // The frame must leave platform shortcuts, native candidates and IME events untouched.
+    roots.act(() => {
+      for (const chord of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true, metaKey: true },
+        { modifierAltGraph: true }, { repeat: true }, { isComposing: true }, { keyCode: 229 }]) {
+        assert.equal(enter(chord), false)
+      }
+      editor.setAttribute('data-composer-composing', '')
+      assert.equal(enter(), false)
+      editor.removeAttribute('data-composer-composing')
+      const menu = document.createElement('div')
+      menu.setAttribute('data-trigger-menu', '')
+      menu.innerHTML = '<div role="listbox" aria-activedescendant="selected"></div>'
+      editor.after(menu)
+      assert.equal(enter(), false)
+      menu.remove()
+      editor.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true }))
+      assert.equal(enter(), false)
+    })
+    assert.equal(read(), before)
+    assert.equal(input.getSnapshot().draft, 'keep this')
+    forwarded.length = 0
+    roots.act(() => {
+      localStorage.removeItem(keyOf('s'))
+      dom.dispatchStorageEvent({ key: keyOf('s') })
+      primary.focus()
+    })
+    await roots.act(async () => { assert.equal(enter(mod, primary), true) })
+    assert.equal(read(), 'keep this')
+    assert.deepEqual(forwarded, [])
+  })
+}
+
 test('registers localized slots and keeps the rest active for the current saved note', async () => {
   const domEnv = installDomEnvironment({ fromUrl: import.meta.url })
   const restoreAbort = installJsdomAbortGlobals(domEnv.window)
@@ -235,25 +376,30 @@ test('registers localized slots and keeps the rest active for the current saved 
     const tick = () => new Promise(resolve => setImmediate(resolve))
     const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
     const originalAddEventListener = window.addEventListener.bind(window)
+    const originalRemoveEventListener = window.removeEventListener.bind(window)
+    const keydownListeners = new Set<EventListenerOrEventListenerObject>()
+    window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+      if (type === 'keydown') {
+        keydownListeners.add(listener)
+        if (typeof options === 'object') options.signal?.addEventListener('abort', () => keydownListeners.delete(listener))
+      }
+      return originalAddEventListener(type, listener, options)
+    }) as typeof window.addEventListener
+    window.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+      if (type === 'keydown') keydownListeners.delete(listener)
+      return originalRemoveEventListener(type, listener, options)
+    }) as typeof window.removeEventListener
     try {
       for (const [platform, desktop, mac] of [
         ['MacIntel', undefined, true], ['Win32', undefined, false],
         ['Win32', 'darwin', true], ['MacIntel', 'win32', false],
       ] as const) {
-        let keydownSignal: AbortSignal | undefined
-        window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
-          if (type === 'keydown' && typeof options === 'object' && options?.signal) {
-            keydownSignal = options.signal
-          }
-          return originalAddEventListener(type, listener, options)
-        }) as typeof window.addEventListener
         composerRoot.unmount()
         Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { platform } })
         if (desktop === undefined) delete document.documentElement.dataset.platform
         else document.documentElement.dataset.platform = desktop
         composerRoot = roots.mount(makeComposerElement())
-        window.addEventListener = originalAddEventListener
-        assert.ok(keydownSignal)
+        assert.equal(keydownListeners.size, 1)
 
         const [mod, other] = mac ? ['Meta', 'Control'] : ['Control', 'Meta']
         const [primary, secondary] = mac ? ['metaKey', 'ctrlKey'] : ['ctrlKey', 'metaKey']
@@ -329,7 +475,7 @@ test('registers localized slots and keeps the rest active for the current saved 
         roots.act(() => { setDraftState(draft) })
         dispatchKey('keyup', { key: mod })
         composerRoot.unmount()
-        assert.equal(keydownSignal.aborted, true)
+        assert.equal(keydownListeners.size, 0)
         dispatchKey('keydown', { [primary]: true })
       }
       composerRoot = roots.mount(makeComposerElement())
@@ -361,6 +507,7 @@ test('registers localized slots and keeps the rest active for the current saved 
       composerRoot.unmount()
     } finally {
       window.addEventListener = originalAddEventListener
+      window.removeEventListener = originalRemoveEventListener
       if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator)
       else Reflect.deleteProperty(globalThis, 'navigator')
     }

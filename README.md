@@ -8,9 +8,11 @@ Save a private closing note at the end of a conversation to record progress or t
   or press `Mod+Enter` to save the first closing note.
 - Once a note exists, `𝄽` stays at the send slot so clicking it or pressing `Enter` appends your draft (preserving text,
   `@` mentions, quotes, and files in this browser).
-- You can also type `/closing-note` at the end of the input to save or append a closing note:
-  press `Enter` directly after the text, or separate it with a space or punctuation and pick it from the slash menu.
-  It is never sent to the model.
+- End the draft with `/closing-note` and press `Enter`, or choose the command from the slash menu.
+  `Enter` still handles the complete command when the menu is closed.
+  If saving is unavailable, the draft stays in place.
+- These shortcuts also work in ACP conversations.
+  Before you save the first note, ordinary `Enter` still sends a message.
 - Use **Copy**, **Rewind** (restores to an empty composer for editing), or **Send** (submits as a message,
   including leading slash text) beside the saved timestamp.
 

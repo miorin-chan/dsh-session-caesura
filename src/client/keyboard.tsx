@@ -6,12 +6,13 @@ import {
   isPrimaryModifier,
   observePrimaryModifier as observeSharedPrimaryModifier,
 } from '@miorin/dsh-client-micro-ui/keyboard'
+import { findNativePrimaryButton } from './tooltip.js'
 
 interface SaveAction {
   readonly anchor: HTMLElement
   readonly append: boolean
   save(): void
-  runCommand?(): boolean
+  takeEnter(): boolean
 }
 
 type AttachSaveAction = (card: HTMLElement, action: SaveAction) => () => void
@@ -52,17 +53,18 @@ export function ComposerKeyboardFrame({ children }: PropsWithChildren) {
     if (event.key !== 'Enter' || (event.metaKey && event.ctrlKey)
       || event.altKey || event.shiftKey || event.getModifierState('AltGraph')
       || event.repeat || event.defaultPrevented || isComposingEvent(event)) return
-    const editor = event.target
-    if (!(editor instanceof HTMLElement) || editor !== editor.ownerDocument.activeElement
-      || !editor.matches(composerEditor) || !event.currentTarget.contains(editor)
-      || editor.hasAttribute('data-composer-composing')) return
-    const ended = compositionEnd.current
-    if (ended?.target === editor && Date.now() - ended.time < 10) return
-    const card = editor.closest(composerCard)
+    const target = event.target
+    if (!(target instanceof HTMLElement) || target !== target.ownerDocument.activeElement
+      || !event.currentTarget.contains(target)) return
+    const card = target.closest<HTMLElement>(composerCard)
     if (card === null || card.querySelector(highlightedCandidate) !== null) return
     const action = actions.get(card)
     if (action === undefined || !card.contains(action.anchor) || card.closest(hiddenRegion) !== null) return
-    if (action.runCommand?.() === true) {
+    if (target.matches(composerEditor)) {
+      const ended = compositionEnd.current
+      if (target.hasAttribute('data-composer-composing') || (ended?.target === target && Date.now() - ended.time < 10)) return
+    } else if (target !== findNativePrimaryButton(card)) return
+    if (action.takeEnter()) {
       event.preventDefault()
       event.stopPropagation()
       return
@@ -86,7 +88,7 @@ export function ComposerKeyboardFrame({ children }: PropsWithChildren) {
 }
 
 /** Address both the composer keyboard frame and the card that positions the rest. */
-export function useComposerSaveAnchor(append: boolean, intercept: boolean, save: () => void, runCommand?: () => boolean) {
+export function useComposerSaveAnchor(append: boolean, intercept: boolean, save: () => void, takeEnter: () => boolean) {
   const attach = useContext(ComposerSaveActions)
   const anchor = useRef<HTMLSpanElement>(null)
   const [card, setCard] = useState<HTMLElement | null>(null)
@@ -94,8 +96,8 @@ export function useComposerSaveAnchor(append: boolean, intercept: boolean, save:
   useLayoutEffect(() => {
     const marker = anchor.current
     if (intercept && attach !== null && marker !== null && card !== null) {
-      return attach(card, { anchor: marker, append, save, ...(runCommand === undefined ? {} : { runCommand }) })
+      return attach(card, { anchor: marker, append, save, takeEnter })
     }
-  }, [append, attach, card, intercept, runCommand, save])
+  }, [append, attach, card, intercept, takeEnter, save])
   return { anchor, card }
 }

@@ -15,7 +15,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { canSaveDraft, createNoteStore, emptyComposer, hasDraft, sameDraft, type ClosingNote } from '../lib/notes.js'
-import { createClosingNoteCommand, directClosingNotePrefix } from './commands.js'
+import { CLOSING_NOTE_TOKEN, createClosingNoteCommand } from './commands.js'
 import { beginNoteExit, NoteAction, NoteTime, RestIcon, UndoIcon, styles, useNoteCopy } from './appearance.js'
 import { composerOpen, resolveComposer, restoreDraft, sendNote, withNoteLock } from './composer.js'
 import { ComposerKeyboardFrame, observePrimaryModifier, primaryModifier, useComposerSaveAnchor } from './keyboard.js'
@@ -69,7 +69,8 @@ export function apply(ctx: Context): void {
     const unmountStyle = mountPluginStyle(namespace, styles)
     const chatText = ctx.locale.bind('chat')
     const unregisterFrame = ctx.slots.inject(frameSlot, () => ctx.slots.register({
-      name: frameSlot, id: namespace,
+      // Private saves must be decided outside default-order send handlers, regardless of load order.
+      name: frameSlot, id: namespace, order: -10,
     }, ComposerKeyboardFrame))
     const unregisterInput = ctx.slots.inject(inputSlot, () => ctx.slots.register({
       name: inputSlot, id: namespace, locale: namespace,
@@ -118,7 +119,7 @@ export function apply(ctx: Context): void {
       const [modHeld, resetModHeld] = useModHeld()
       const available = targetSeq !== undefined && ready && !blocked && allowed && canSaveDraft(input)
         && (append || (!running && input.queue.length === 0))
-      const directCandidate = directClosingNotePrefix(input.draft) !== undefined
+      const directCandidate = input.draft.endsWith(CLOSING_NOTE_TOKEN)
       const save = useCallback(() => {
         if (!available || targetSeq === undefined || active.current || saver.busy(sessionId)) return
         const composer = resolveComposer(ctx, sessionId)
@@ -139,11 +140,11 @@ export function apply(ctx: Context): void {
           setSaving(null)
         })
       }, [append, available, input, inputActions, saver, sessionId, targetSeq])
-      const runCommand = useCallback(() => command.takeDirect(sessionId), [sessionId])
+      const takeEnter = useCallback(() => saver.busy(sessionId) || command.takeDirect(sessionId), [sessionId])
       const nativeAction = running ? blocked || !hasDraft(input) : canContinue && !hasDraft(input) && input.queue.length === 0
-      const showRest = append ? allowed && !nativeAction && input.phase !== 'sending' : available && modHeld
+      const showRest = append ? allowed && !nativeAction && input.phase !== 'sending' : available && (modHeld || saving === sessionId)
       const { anchor, card } = useComposerSaveAnchor(
-        append, append ? showRest : available || directCandidate, save, runCommand,
+        append, directCandidate || (append ? showRest && hasDraft(input) : available), save, takeEnter,
       )
       const restButton = useRef<HTMLButtonElement>(null)
       const currentFeedback = feedback?.sessionId === sessionId ? feedback : null
@@ -166,7 +167,7 @@ export function apply(ctx: Context): void {
                   return
                 }
                 if (event.detail === 0) card.querySelector<HTMLElement>('[data-composer-input]')?.focus()
-                save()
+                if (!takeEnter()) save()
               }}><RestIcon size={24} /></button>
           </Tooltip>}
           {saveFailed && <span role="alert" className="dsh-cn-save-error">{t('saveFailed')}</span>}

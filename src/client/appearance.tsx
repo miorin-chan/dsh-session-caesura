@@ -56,8 +56,8 @@ export const styles = `
 @supports (reading-flow: flex-visual) {
   [data-slot="conversation.chat.node"] > :has(> [data-slot="conversation.chat.turnTail"]:not(:last-child) > [data-slot-item] > .dsh-cn-note) {
     reading-flow: flex-visual;
-    & > [data-slot="conversation.chat.turnTail"] > [data-slot-item] > .dsh-cn-note { order: 1; }
   }
+  [data-slot="conversation.chat.node"] > * > [data-slot="conversation.chat.turnTail"]:not(:last-child) > [data-slot-item] > .dsh-cn-note { order: 1; }
 }
 .dsh-cn-note {
   display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-block: 8px;
@@ -88,6 +88,9 @@ export const styles = `
 [data-composer-card]:has(> .dsh-cn-save[data-append]) > div > div > button[aria-busy="false"] {
   visibility: hidden;
 }
+/* An empty ACP composer can have a Resume or Stop action instead of a send target. */
+[data-composer-card]:has([data-acp-resume-queue]) > .dsh-cn-save[data-append],
+[data-composer-card]:has([data-acp-primary-stop]):not(:has([data-acp-primary][data-submit-mode])) > .dsh-cn-save[data-append],
 [data-composer-card]:has([hidden] [data-dsh-cn-anchor]) > .dsh-cn-save:not([data-append]) {
   display: none;
 }

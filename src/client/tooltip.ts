@@ -48,7 +48,9 @@ function matchesTooltipAnchor(tip: HTMLElement, anchor: DOMRect): boolean {
 }
 
 export function findNativePrimaryButton(card: HTMLElement): HTMLButtonElement | null {
-  return card.querySelector<HTMLButtonElement>(nativePrimarySelector)
+  // A portaled ACP send button replaces the native one but leaves the latter in the DOM.
+  return card.querySelector<HTMLButtonElement>('button[data-acp-primary][aria-busy="false"]')
+    ?? card.querySelector<HTMLButtonElement>(nativePrimarySelector)
 }
 
 export function findNativePrimaryTooltip(doc: Document, nativeButton: HTMLButtonElement): HTMLElement | null {

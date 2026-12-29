@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { CommandUiContract } from '@deepseek-ai/dsh-client-commands/client'
 import type { DraftSnapshot, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { canSaveDraft, directCommandPrefix, stripTrailingCommand, type ClosingNote } from '../lib/notes.js'
+import { canSaveDraft, stripTrailingCommand, type ClosingNote } from '../lib/notes.js'
 import { composerOpen, resolveComposer } from './composer.js'
 import type { labels } from './labels.js'
 import type { ClosingNoteSaver } from './save.js'
@@ -61,22 +61,12 @@ export interface ClosingNoteCommandDeps {
   readonly icon?: CommandIcon
 }
 
-/** DSH opens triggers only at a word boundary. A command appended directly after
- * text still acts on Enter; space and punctuation boundaries use the native menu. */
-export function directClosingNotePrefix(draft: string): string | undefined {
-  return directCommandPrefix(draft, CLOSING_NOTE_TOKEN)
-}
-
 function trailingCommandPrefix(draft: string): string | undefined {
   const slash = draft.lastIndexOf('/')
   if (slash < 0) return undefined
   const token = draft.slice(slash)
   if (token === '' || WHITESPACE.test(token)) return undefined
   return draft.slice(0, slash)
-}
-
-function stripCommandDraft(draft: DraftSnapshot, token: string): DraftSnapshot | undefined {
-  return stripTrailingCommand(draft, token)
 }
 
 function composerComposing(): boolean {
@@ -201,10 +191,14 @@ export function createClosingNoteCommand({ ctx, notes, saver, signal, t, icon }:
     const composer = resolveComposer(ctx, sessionId)
     if (composer === undefined) return false
     const before = composer.input.state.getSnapshot()
-    if (before.phase !== 'plain' || directClosingNotePrefix(before.draft) === undefined) return false
+    // The native menu has first refusal. Pasting the complete command can bypass it.
+    if (!before.draft.endsWith(CLOSING_NOTE_TOKEN)) return false
     if (saver.busy(sessionId)) return true
-    const semantic = stripCommandDraft(composer.input.draftSnapshot, CLOSING_NOTE_TOKEN)
-    if (semantic === undefined) return false
+    const semantic = stripTrailingCommand(composer.input.draftSnapshot, CLOSING_NOTE_TOKEN)
+    if (semantic === undefined || !canSaveDraft(before)) {
+      refuse(composer.input, 'unavailable')
+      return true
+    }
     if (semantic.text.trim() === '' && before.attachmentIds.length === 0) {
       refuse(composer.input, 'empty')
       return true
