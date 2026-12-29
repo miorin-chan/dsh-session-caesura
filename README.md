@@ -15,6 +15,9 @@ Save a private closing note at the end of a conversation to record progress or t
   Before you save the first note, ordinary `Enter` still sends a message.
 - Use **Copy**, **Rewind** (restores to an empty composer for editing), or **Send** (submits as a message,
   including leading slash text) beside the saved timestamp.
+  If the recipient changes while preparing attachments, check the recipient and send again.
+  A rejected message stays in the note.
+  Acceptance removes that copy, even while the card is fading out.
 
 Run `pnpm install` in this directory, select it in **Plugins → Add plugin**, and enable **Caesura · Closing note**.
 

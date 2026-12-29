@@ -34,10 +34,6 @@ interface UiConversationLike {
   }
 }
 
-interface RemoteAccessLike {
-  source(kind: string, id: string, action: string): { getSnapshot(): boolean }
-}
-
 interface Ready {
   readonly ok: true
   readonly composer: Composer
@@ -89,28 +85,10 @@ export function createClosingNoteCommand({ ctx, notes, saver, signal, t, icon }:
     }
   }
 
-  function canPrompt(sessionId: SessionId): boolean {
-    const access = ctx.get('remoteAccess') as RemoteAccessLike | undefined
-    if (access === undefined) return true
-    try {
-      return access.source('session', sessionId, 'session/prompt').getSnapshot() === true
-    } catch {
-      return false
-    }
-  }
-
   function inspect(sessionId: SessionId, composerOverride?: Composer): Ready | Refused {
-    const binding = ctx.sessions.binding(sessionId)
-    if (binding === undefined) return { ok: false, reason: 'unavailable' }
-    const session = binding.session.getSnapshot()
-    if (session.openState !== 'open' || session.removed || session.pendingSubmissions.length > 0
-      || session.subagent !== null) return { ok: false, reason: 'unavailable' }
     const composer = composerOverride ?? resolveComposer(ctx, sessionId)
     if (composer === undefined || !composerOpen(ctx, composer)) return { ok: false, reason: 'unavailable' }
-    if (ctx.conversation.blocks.storeFor(sessionId).getSnapshot() !== undefined) {
-      return { ok: false, reason: 'unavailable' }
-    }
-    if (!canPrompt(sessionId)) return { ok: false, reason: 'unavailable' }
+    const session = composer.binding.session.getSnapshot()
     const snapshot = composer.input.state.getSnapshot()
     if (!canSaveDraft(snapshot)) {
       const empty = snapshot.draft.trim() === '' && snapshot.attachmentIds.length === 0

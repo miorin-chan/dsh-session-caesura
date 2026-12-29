@@ -117,15 +117,60 @@ export function resolveComposer(ctx: Context, sessionId: SessionId) {
 
 type Composer = NonNullable<ReturnType<typeof resolveComposer>>
 
-export function composerOpen(ctx: Context, { binding, conversation }: Composer): boolean {
-  const { sessionId, session } = binding
-  const state = session.getSnapshot()
-  return ctx.sessions.binding(sessionId) === binding && state.openState === 'open' && !state.removed
-    && state.subagent === null && conversation.blocks.storeFor(sessionId).getSnapshot() === undefined
+interface RemoteAccessLike {
+  source(kind: string, id: string, action: string): { getSnapshot(): boolean }
 }
 
-export function withNoteLock<T>(sessionId: string, change: () => T): Promise<T> {
-  return navigator.locks === undefined ? Promise.resolve().then(change) : navigator.locks.request(`dsh.closing-note.${sessionId}`, change)
+export function composerOpen(ctx: Context, { binding, conversation }: Composer, needsUpload = false): boolean {
+  const { sessionId, session } = binding
+  const state = session.getSnapshot()
+  if (ctx.sessions.binding(sessionId) !== binding || state.openState !== 'open' || state.removed || state.subagent !== null
+    || state.pendingSubmissions.length > 0 || conversation.blocks.storeFor(sessionId).getSnapshot() !== undefined) return false
+  const access = ctx.get('remoteAccess') as RemoteAccessLike | undefined
+  if (access === undefined) return true
+  try {
+    return access.source('session', sessionId, 'session/prompt').getSnapshot() === true
+      && (!needsUpload || access.source('session', sessionId, 'fileUploads/upload').getSnapshot() === true)
+  } catch {
+    return false
+  }
+}
+
+// Web Locks also cover other tabs. Without them, still serialize remounts and duplicate views in this page.
+const changes = new Map<string, Promise<void>>()
+
+export function withNoteLock<T>(sessionId: string, change: () => T | Promise<T>): Promise<T> {
+  if (navigator.locks !== undefined) return navigator.locks.request(`dsh.closing-note.${sessionId}`, change)
+  const result = (changes.get(sessionId) ?? Promise.resolve()).then(change)
+  const release = () => { if (changes.get(sessionId) === pending) changes.delete(sessionId) }
+  const pending = result.then(release, release)
+  changes.set(sessionId, pending)
+  return result
+}
+
+interface AcpActiveSession {
+  getSnapshot(): {
+    readonly view: 'none' | 'hero' | 'conversation'
+    readonly conversationId?: string
+    readonly profileId?: string
+    readonly acpSessionId?: string
+  }
+}
+
+export class NoteRecipientChanged extends Error {}
+
+/** The DSH session id can stay the same across an ACP takeover. Capture before reading local files. */
+export function captureNoteRecipient(ctx: Context, sessionId: SessionId): () => void {
+  const current = () => {
+    const active = (ctx.get('acpActiveSession') as AcpActiveSession | undefined)?.getSnapshot()
+    return active?.view === 'conversation' && active.conversationId === sessionId ? active : undefined
+  }
+  const original = current()
+  return () => {
+    const next = current()
+    if (next?.conversationId !== original?.conversationId || next?.profileId !== original?.profileId
+      || next?.acpSessionId !== original?.acpSessionId) throw new NoteRecipientChanged('Closing note recipient changed')
+  }
 }
 
 export function restoreDraft(composer: Composer, note: ClosingNote, files: readonly File[]): boolean {
@@ -152,7 +197,8 @@ interface ReferenceSerializers {
   } | undefined
 }
 
-export async function sendNote(ctx: Context, composer: Composer, note: ClosingNote, files: readonly File[], signal: AbortSignal): Promise<void> {
+export async function sendNote(ctx: Context, composer: Composer, note: ClosingNote, files: readonly File[],
+  signal: AbortSignal, assertCurrent: () => void): Promise<void> {
   const { binding, conversation } = composer
   const triggers = ctx.get('inputTriggers') as ReferenceSerializers | undefined
   const serializers = triggers?.sessionOf(binding.ctx)
@@ -160,19 +206,20 @@ export async function sendNote(ctx: Context, composer: Composer, note: ClosingNo
     if (serializers === undefined) throw new Error('Closing note reference serializer is unavailable')
     return serializers.serializeReference(source, ref, signal)
   })
-  signal.throwIfAborted()
-  if (!composerOpen(ctx, composer) || (text === '' && files.length === 0)) throw new Error('Closing note cannot be sent')
+  assertCurrent()
+  if (text === '' && files.length === 0) throw new Error('Closing note cannot be sent')
   const attachments = files.length === 0 ? [] : conversation.createDrafts(binding.sessionId, files, true)
-  let accepted = false
   try {
     await waitForUploads(conversation, attachments, signal)
-    signal.throwIfAborted()
-    if (!composerOpen(ctx, composer)) throw new Error('Closing note session is unavailable')
-    const result = await conversation.sendSession(binding.session, text, attachments.map(attachment => attachment.id), 'queue', signal)
-    if (result.kind !== 'success') throw new Error('Closing note submission failed')
-    accepted = true
-  } finally {
-    if (!accepted) conversation.releaseDraftAttachments(attachments)
+    assertCurrent()
+    // The Host may accept before the response returns. A late transport error cannot revoke ownership.
+    await new Promise<void>((accept, reject) => {
+      conversation.sendSession(binding.session, text, attachments.map(item => item.id), 'queue', signal, accept)
+        .then(result => result.kind === 'success' ? accept() : reject(new Error('Closing note submission failed')), reject)
+    })
+  } catch (error) {
+    conversation.releaseDraftAttachments(attachments)
+    throw error
   }
 }
 

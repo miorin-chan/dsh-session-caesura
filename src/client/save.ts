@@ -45,8 +45,7 @@ export function createClosingNoteSaver({ ctx, notes, signal }: ClosingNoteSaverD
         await withNoteLock(sessionId, () => {
           const latest = composer.input.state.getSnapshot()
           const session = composer.binding.session.getSnapshot()
-          if (signal.aborted || !composerOpen(ctx, composer) || !sameDraft(before, latest)
-            || session.pendingSubmissions.length > 0) return
+          if (signal.aborted || !composerOpen(ctx, composer) || !sameDraft(before, latest)) return
           const existing = notes.decode(notes.read(sessionId))
           if (existing === null && (append || session.running || latest.queue.length > 0)) return
           notes.append(sessionId, {

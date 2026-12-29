@@ -17,7 +17,7 @@ import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-
 import { canSaveDraft, createNoteStore, emptyComposer, hasDraft, sameDraft, type ClosingNote } from '../lib/notes.js'
 import { CLOSING_NOTE_TOKEN, createClosingNoteCommand } from './commands.js'
 import { beginNoteExit, NoteAction, NoteTime, RestIcon, UndoIcon, styles, useNoteCopy } from './appearance.js'
-import { composerOpen, resolveComposer, restoreDraft, sendNote, withNoteLock } from './composer.js'
+import { captureNoteRecipient, composerOpen, NoteRecipientChanged, resolveComposer, restoreDraft, sendNote, withNoteLock } from './composer.js'
 import { ComposerKeyboardFrame, observePrimaryModifier, primaryModifier, useComposerSaveAnchor } from './keyboard.js'
 import { removeMedia, requireMedia } from './media.js'
 import { NoteMedia } from './note-media.js'
@@ -40,6 +40,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 type ComposerProps = PropsRuntime<typeof inputSlot> & PropsLocale<typeof namespace>
 type TailProps = PropsRuntime<typeof tailSlot> & PropsLocale<typeof namespace> & PropsRenderFactories
+type ActionError = 'rewindFailed' | 'sendFailed' | 'sendTargetChanged'
 
 function ClosingNoteCommandIcon({ size = 16 }: { size?: number }) {
   return <RestIcon size={size} />
@@ -192,49 +193,56 @@ export function apply(ctx: Context): void {
       const blocked = useComposerBlocked(sessionId)
       const available = allowed && ready && !blocked && emptyComposer(input) && (canUpload || note.attachments.length === 0)
       const [busy, setBusy] = useState(false)
-      const [error, setError] = useState<'rewindFailed' | 'sendFailed' | null>(null)
+      const [error, setError] = useState<ActionError | null>(null)
       const active = useRef(false)
       async function act(request: { action: 'rewind' } | { action: 'send'; card: HTMLElement; keyboard: boolean }): Promise<void> {
         const { action } = request
         if (!available || active.current) return
         const composer = resolveComposer(ctx, sessionId)
-        if (composer === undefined || !composerOpen(ctx, composer)) return
+        const needsUpload = note.attachments.length > 0
+        if (composer === undefined || !composerOpen(ctx, composer, needsUpload)) return
         active.current = true
         setBusy(true)
         setError(null)
         let exit: ReturnType<typeof beginNoteExit> | undefined
         let submitted = false
         try {
-          if (request.action === 'send') exit = beginNoteExit(request.card)
-          const consumed = await withNoteLock(sessionId, async () => {
-            if (lifetime.signal.aborted || notes.read(sessionId) !== raw) return false
-            const files = await requireMedia(note.attachments)
-            if (!composerOpen(ctx, composer) || !emptyComposer(composer.input.state.getSnapshot())) {
+          const checkRecipient = action === 'send' ? captureNoteRecipient(ctx, sessionId) : undefined
+          const assertCurrent = () => {
+            lifetime.signal.throwIfAborted()
+            checkRecipient?.()
+            if (notes.read(sessionId) !== raw || !composerOpen(ctx, composer, needsUpload)
+              || !emptyComposer(composer.input.state.getSnapshot()) || (request.action === 'send' && !request.card.isConnected)) {
               throw new Error('Closing note composer is unavailable')
             }
+          }
+          if (request.action === 'send') exit = beginNoteExit(request.card)
+          const consumed = await withNoteLock(sessionId, async () => {
+            assertCurrent()
+            const files = await requireMedia(note.attachments)
+            assertCurrent()
             if (action === 'send') {
-              await sendNote(ctx, composer, note, files, lifetime.signal)
+              await sendNote(ctx, composer, note, files, lifetime.signal, assertCurrent)
               submitted = true
-              await exit?.finished
             } else {
-              if (lifetime.signal.aborted || !restoreDraft(composer, note, files)) return false
+              if (!restoreDraft(composer, note, files)) throw new Error('Closing note draft could not be restored')
               inputActions.persistDraft()
             }
-            return notes.remove(sessionId, raw)
+            return notes.remove(sessionId, raw, exit?.finished)
           })
-          if (!consumed) {
-            if (!submitted) exit?.restore()
-            return
-          }
+          if (consumed === 'blocked') composer.input.notify('error', t('cleanupFailed'))
+          if (consumed === 'changed') return
+          // A newer local note can still reference the same files. Delete only after a successful comparison and removal.
+          if (consumed === 'removed') void removeMedia(note.attachments).catch(() => {})
+          await exit?.finished
           if (request.action === 'rewind' || (request.keyboard && exit?.displacedFocus() && composerOpen(ctx, composer))) {
             composer.input.focus()
           }
-          // The action already succeeded. Cleanup failure must not offer to send again.
-          await removeMedia(note.attachments).catch(() => {})
-        } catch {
+        } catch (cause) {
           if (!submitted) {
             exit?.restore()
-            if (!lifetime.signal.aborted) setError(action === 'send' ? 'sendFailed' : 'rewindFailed')
+            if (!lifetime.signal.aborted) setError(cause instanceof NoteRecipientChanged ? 'sendTargetChanged'
+              : action === 'send' ? 'sendFailed' : 'rewindFailed')
           }
         } finally {
           active.current = false
@@ -268,7 +276,7 @@ function NoteCard({ text, t, canSend, error, time, media, onRewind, onSend }: {
   text: string
   t: TailProps['t']
   canSend: boolean
-  error: 'rewindFailed' | 'sendFailed' | null
+  error: ActionError | null
   time: ReactNode
   media: ReactNode
   onRewind: () => void

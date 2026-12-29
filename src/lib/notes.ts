@@ -101,6 +101,14 @@ export function createNoteStore(getStorage: () => Storage, events: Window) {
   // Keep stored notes readable across plugin renames.
   const prefix = 'dsh.closing-note.'
   const listeners = new Map<string, Set<() => void>>()
+  // If browser storage becomes read-only after acceptance, never offer that same copy again in this page.
+  const consumed = new Map<string, string>()
+  const currentRaw = (storage: Storage, key: string) => {
+    const raw = storage.getItem(key)
+    if (consumed.get(key) === raw) return null
+    consumed.delete(key)
+    return raw
+  }
   const publish = (key: string) => { listeners.get(key)?.forEach(listener => listener()) }
   const onStorage = (event: StorageEvent) => {
     if (event.key === null) listeners.forEach((_, key) => publish(key))
@@ -131,7 +139,7 @@ export function createNoteStore(getStorage: () => Storage, events: Window) {
     decode,
     read(sessionId: string): string | null {
       try {
-        return getStorage().getItem(prefix + sessionId)
+        return currentRaw(getStorage(), prefix + sessionId)
       } catch {
         return null
       }
@@ -139,19 +147,28 @@ export function createNoteStore(getStorage: () => Storage, events: Window) {
     append(sessionId: string, note: ClosingNote): void {
       const storage = getStorage()
       const key = prefix + sessionId
-      const current = decode(storage.getItem(key))
+      const current = decode(currentRaw(storage, key))
       const draft = current === null ? note : appendDraft(current, note)
       const attachments = [...current?.attachments ?? [], ...note.attachments]
       storage.setItem(key, JSON.stringify({ ...draft, endSeq: note.endSeq, attachments, savedAt: Date.now() }))
+      consumed.delete(key)
       publish(key)
     },
-    remove(sessionId: string, raw: string): boolean {
-      const storage = getStorage()
+    remove(sessionId: string, raw: string, notifyAfter?: Promise<void>): 'removed' | 'changed' | 'blocked' {
       const key = prefix + sessionId
-      if (storage.getItem(key) !== raw) return false
-      storage.removeItem(key)
-      publish(key)
-      return true
+      try {
+        const storage = getStorage()
+        if (storage.getItem(key) !== raw) return 'changed'
+        storage.removeItem(key)
+        return 'removed'
+      } catch {
+        consumed.set(key, raw)
+        return 'blocked'
+      } finally {
+        // Only presentation waits for the fade. A reload must see the removal immediately.
+        if (notifyAfter === undefined) publish(key)
+        else void notifyAfter.then(() => publish(key))
+      }
     },
     subscribe(sessionId: string, listener: () => void): () => void {
       const key = prefix + sessionId
@@ -166,6 +183,7 @@ export function createNoteStore(getStorage: () => Storage, events: Window) {
     dispose(): void {
       events.removeEventListener('storage', onStorage)
       listeners.clear()
+      consumed.clear()
     },
   }
 }

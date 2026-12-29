@@ -569,7 +569,8 @@ test('registers localized slots and keeps the rest active for the current saved 
     assert.deepEqual(submissions, [{ text: quoted.text, attachments: [], mode: 'queue' }])
     result.resolve({ kind: 'success' })
     await tick()
-    assert.ok(domEnv.localStorage.getItem(keyOf('session')), 'fast acceptance does not cut off the exit')
+    assert.equal(domEnv.localStorage.getItem(keyOf('session')), null, 'a refresh cannot resurrect an accepted note')
+    assert.ok(section.isConnected, 'fast acceptance does not cut off the exit')
     await roots.act(async () => {
       motion.resolve()
       await tick()
@@ -662,6 +663,19 @@ test('appends to a legacy note, records the latest save time and notifies reader
   for (const savedAt of [null, '2026-11-23', 1.5, Number.MAX_SAFE_INTEGER]) {
     assert.deepEqual(store.decode(JSON.stringify({ ...note, savedAt })), note)
   }
+})
+
+test('a new note never appends to a consumed copy after storage becomes writable again', () => {
+  const storage = createMemoryStorage()
+  const store = createNoteStore(() => storage, new EventTarget())
+  store.append('a', note)
+  storage.setBlocked({ write: true })
+  assert.equal(store.remove('a', store.read('a')), 'blocked')
+  assert.equal(store.read('a'), null)
+  storage.setBlocked(false)
+  store.append('a', { ...note, text: 'new' })
+  assert.equal(store.decode(store.read('a'))?.text, 'new')
+  store.dispose()
 })
 
 test('preserves attachment order, quote and reference offsets, and the leading command across appends', () => {
