@@ -33,16 +33,6 @@ export function sameDraft(a: InputState, b: InputState): boolean {
     && a.attachmentIds.every((id, index) => id === b.attachmentIds[index])
 }
 
-/** Remove one trailing command token from a semantic draft while keeping every span before it. */
-export function stripTrailingCommand(draft: DraftSnapshot, token: string): DraftSnapshot | undefined {
-  if (!draft.text.endsWith(token)) return undefined
-  const end = draft.text.length - token.length
-  if (draft.command !== undefined && draft.command.token.trimEnd().length > end) return undefined
-  const spans = [...draft.references, ...(draft.quotes ?? [])]
-  if (spans.some(span => span.offset + span.length > end)) return undefined
-  return { ...draft, text: draft.text.slice(0, end) }
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }

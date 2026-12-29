@@ -56,15 +56,18 @@ Mod 按 DSH 的桌面平台标记识别，Web 页使用浏览器平台。
 
 ## 结语笔记命令
 
-`src/client/commands.ts` 通过 `commandUi` 注册 `/closing-note` 客户端动作，与本插件的结语保存共用同一个保存器。
-菜单确认时等待 DSH 移除指令片段后读取剩余草稿；用空格或标点分隔会打开原生斜杠菜单。
-指令直接接在文字后时 DSH 不会触发斜杠菜单。`conversation.hero.frame` 在没有高亮候选时识别末尾的 `/closing-note`，
-移除指令文本并保留已有引用、引文、附件和偏移，再保存或追加。
-若指令与已有命令、引用或引文的范围重叠，保留原稿并给出提示。
-可用性、权限、阻塞状态和完成回合要求与输入框里的休止符按钮一致；
-无法保存时通过会话输入提示说明原因并保留原稿，成功保存后清空原草稿。
-自动测试覆盖命令注册、保存、追加与空草稿拒绝，以及末尾指令的文本与引用剥离；实际页面需检查菜单项、
-直接 Enter 保存、输入法组字、停止或生成中的按钮状态和存储失败提示。
+`src/client/commands.ts` 通过 `inputTriggers.registerSource` 和 `@miorin/dsh-client-micro-ui/slash-command` 的
+`createSlashCommandSource` 注册行首 `/closing-note` 命令，声明 `attachments: true` 与本插件的结语保存共用同一个保存器。
+菜单确认、空格与草稿恢复统一进入 `CommandClaim`（`clearComposer: false`，
+由 DSH 在成功后清空草稿并释放附件）；直接输入或粘贴完整行首 `/closing-note` 时，
+`conversation.hero.frame` 在其他发送处理器之前拦截并调用 `takeDirect`（`clearComposer: true`），
+避免被 ACP 等发送层误发给模型。
+已有结语时，其他以 `/` 开头的输入与认领态草稿不再触发自动追加。
+`stripLeadingCommand` 移除行首命令与一个分隔符并平移引用、引文偏移；若指令与已有命令、
+引用或引文的范围重叠，保留原稿并给出提示。
+自动测试通过 `createCommandTest` 覆盖行首菜单、认领、恢复、引用/引文偏移、附件准入、空内容拒绝、
+存储失败与不可用会话，以及 `append` 态下放行其他斜杠命令；实际页面需检查菜单项、认领态芯片、直接 Enter 保存、
+输入法组字、停止或生成中的按钮状态和存储失败提示。
 
 ## 原生草稿与附件
 

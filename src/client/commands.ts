@@ -1,8 +1,18 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { CommandUiContract } from '@deepseek-ai/dsh-client-commands/client'
+import type {
+  InputTriggerCandidate,
+  InputTriggerServiceContract,
+  InputTriggerSource,
+} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { DraftSnapshot, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { canSaveDraft, stripTrailingCommand, type ClosingNote } from '../lib/notes.js'
+import {
+  createSlashCommandSource,
+  matchLeadingCommand,
+  stripLeadingCommand,
+  type SlashCommandOutcome,
+} from '@miorin/dsh-client-micro-ui/slash-command'
+import { canSaveDraft, type ClosingNote } from '../lib/notes.js'
 import { composerOpen, resolveComposer } from './composer.js'
 import type { labels } from './labels.js'
 import type { ClosingNoteSaver } from './save.js'
@@ -12,12 +22,9 @@ export const CLOSING_NOTE_TOKEN = `/${CLOSING_NOTE_COMMAND}`
 
 type LabelKey = keyof (typeof labels)['en']
 type Translate = (key: LabelKey) => string
-type CommandIcon = NonNullable<Parameters<CommandUiContract['register']>[0]['icon']>
 type NoteStore = ReturnType<typeof import('../lib/notes.js').createNoteStore>
 type Composer = NonNullable<ReturnType<typeof resolveComposer>>
 type SessionId = SessionSnapshot['sessionId']
-
-const WHITESPACE = /\s/u
 
 interface ChatViewLike {
   readonly timeline?: {
@@ -34,7 +41,7 @@ interface UiConversationLike {
   }
 }
 
-interface Ready {
+interface ReadyTarget {
   readonly ok: true
   readonly composer: Composer
   readonly snapshot: InputState
@@ -54,24 +61,10 @@ export interface ClosingNoteCommandDeps {
   readonly saver: ClosingNoteSaver
   readonly signal: AbortSignal
   readonly t: Translate
-  readonly icon?: CommandIcon
-}
-
-function trailingCommandPrefix(draft: string): string | undefined {
-  const slash = draft.lastIndexOf('/')
-  if (slash < 0) return undefined
-  const token = draft.slice(slash)
-  if (token === '' || WHITESPACE.test(token)) return undefined
-  return draft.slice(0, slash)
-}
-
-function composerComposing(): boolean {
-  return typeof document !== 'undefined' && document.querySelector('[data-composer-composing]') !== null
+  readonly icon?: InputTriggerCandidate['icon']
 }
 
 export function createClosingNoteCommand({ ctx, notes, saver, signal, t, icon }: ClosingNoteCommandDeps) {
-  const timers = new Set<ReturnType<typeof setTimeout>>()
-
   function chatEndSeq(sessionId: SessionId): number | undefined {
     const ui = ctx.get('uiConversation') as UiConversationLike | undefined
     if (ui === undefined) return undefined
@@ -85,15 +78,11 @@ export function createClosingNoteCommand({ ctx, notes, saver, signal, t, icon }:
     }
   }
 
-  function inspect(sessionId: SessionId, composerOverride?: Composer): Ready | Refused {
+  function inspectTarget(sessionId: SessionId, composerOverride?: Composer): ReadyTarget | Refused {
     const composer = composerOverride ?? resolveComposer(ctx, sessionId)
     if (composer === undefined || !composerOpen(ctx, composer)) return { ok: false, reason: 'unavailable' }
     const session = composer.binding.session.getSnapshot()
     const snapshot = composer.input.state.getSnapshot()
-    if (!canSaveDraft(snapshot)) {
-      const empty = snapshot.draft.trim() === '' && snapshot.attachmentIds.length === 0
-      return { ok: false, reason: empty ? 'empty' : 'unavailable' }
-    }
     const existing = notes.decode(notes.read(sessionId))
     const append = existing !== null
     if (!append && (session.running || snapshot.queue.length > 0)) {
@@ -104,63 +93,44 @@ export function createClosingNoteCommand({ ctx, notes, saver, signal, t, icon }:
     return { ok: true, composer, snapshot, existing, append, targetSeq }
   }
 
-  function refuse(input: Composer['input'], reason: 'empty' | 'unavailable'): void {
-    input.notify('error', t(reason === 'empty' ? 'commandEmpty' : 'commandUnavailable'))
+  function validatePayload(
+    target: ReadyTarget,
+    draft: DraftSnapshot,
+  ): { readonly ok: true; readonly draft: DraftSnapshot } | Refused {
+    const stripped = stripLeadingCommand(draft, CLOSING_NOTE_COMMAND)
+    if (stripped === undefined) return { ok: false, reason: 'unavailable' }
+    if (stripped.text.trim() === '' && target.snapshot.attachmentIds.length === 0) {
+      return { ok: false, reason: 'empty' }
+    }
+    return { ok: true, draft: stripped }
   }
 
-  async function execute(sessionId: SessionId, composer: Composer, draftOverride?: DraftSnapshot): Promise<void> {
-    const check = inspect(sessionId, composer)
-    if (!check.ok) {
-      refuse(composer.input, check.reason)
-      return
+  function refuseText(reason: 'empty' | 'unavailable'): string {
+    return t(reason === 'empty' ? 'commandEmpty' : 'commandUnavailable')
+  }
+
+  async function executeClaim(sessionId: SessionId): Promise<SlashCommandOutcome> {
+    if (signal.aborted || saver.busy(sessionId)) return { kind: 'error', text: t('commandUnavailable') }
+    const target = inspectTarget(sessionId)
+    if (!target.ok) return { kind: 'error', text: refuseText(target.reason) }
+    const { phase } = target.snapshot
+    if (phase !== 'plain' && phase !== 'claimed' && phase !== 'submitting') {
+      return { kind: 'error', text: t('commandUnavailable') }
     }
+    const payload = validatePayload(target, target.composer.input.draftSnapshot)
+    if (!payload.ok) return { kind: 'error', text: refuseText(payload.reason) }
     try {
       const saved = await saver.save({
         sessionId,
-        before: check.snapshot,
-        draft: draftOverride,
-        append: check.append,
-        targetSeq: check.targetSeq,
+        before: target.snapshot,
+        draft: payload.draft,
+        append: target.append,
+        targetSeq: target.targetSeq,
+        clearComposer: false,
       })
-      if (saved) composer.input.notify('info', t('saved'))
-      else refuse(composer.input, 'unavailable')
+      return saved ? { kind: 'success', text: t('saved') } : { kind: 'error', text: t('commandUnavailable') }
     } catch {
-      composer.input.notify('error', t('saveFailed'))
-    }
-  }
-
-  function looksLikeCommandSuffix(prefix: string, draft: string): boolean {
-    const suffix = draft.slice(prefix.length)
-    return suffix.length > 1 && CLOSING_NOTE_TOKEN.startsWith(suffix)
-  }
-
-  function run(sessionId: SessionId): void {
-    if (signal.aborted) return
-    const composer = resolveComposer(ctx, sessionId)
-    if (composer === undefined) return
-    const input = composer.input
-    const initial = input.state.getSnapshot()
-    const prefix = trailingCommandPrefix(initial.draft)
-    const expected = prefix ?? initial.draft
-    const executeIfReady = () => {
-      if (signal.aborted) return
-      if (resolveComposer(ctx, sessionId)?.input.state !== input.state) return
-      const current = input.state.getSnapshot()
-      if (current.phase !== 'plain' || composerComposing()) return
-      if (current.draft !== expected) {
-        const consumedBody = prefix !== undefined && current.draft === initial.draft
-          && !looksLikeCommandSuffix(prefix, initial.draft)
-        if (!consumedBody) return
-      }
-      void execute(sessionId, composer)
-    }
-    if (initial.draft === expected && initial.phase === 'plain') executeIfReady()
-    else {
-      const timer = setTimeout(() => {
-        timers.delete(timer)
-        executeIfReady()
-      }, 0)
-      timers.add(timer)
+      return { kind: 'error', text: t('saveFailed') }
     }
   }
 
@@ -169,44 +139,55 @@ export function createClosingNoteCommand({ ctx, notes, saver, signal, t, icon }:
     const composer = resolveComposer(ctx, sessionId)
     if (composer === undefined) return false
     const before = composer.input.state.getSnapshot()
-    // The native menu has first refusal. Pasting the complete command can bypass it.
-    if (!before.draft.endsWith(CLOSING_NOTE_TOKEN)) return false
+    if (before.phase !== 'plain' || matchLeadingCommand(before.draft, CLOSING_NOTE_COMMAND) === undefined) {
+      return false
+    }
     if (saver.busy(sessionId)) return true
-    const semantic = stripTrailingCommand(composer.input.draftSnapshot, CLOSING_NOTE_TOKEN)
-    if (semantic === undefined || !canSaveDraft(before)) {
-      refuse(composer.input, 'unavailable')
+    const target = inspectTarget(sessionId, composer)
+    if (!target.ok || !canSaveDraft(before)) {
+      composer.input.notify('error', t('commandUnavailable'))
       return true
     }
-    if (semantic.text.trim() === '' && before.attachmentIds.length === 0) {
-      refuse(composer.input, 'empty')
+    const payload = validatePayload(target, composer.input.draftSnapshot)
+    if (!payload.ok) {
+      composer.input.notify('error', refuseText(payload.reason))
       return true
     }
-    void execute(sessionId, composer, semantic)
+    void saver.save({
+      sessionId,
+      before,
+      draft: payload.draft,
+      append: target.append,
+      targetSeq: target.targetSeq,
+      clearComposer: true,
+    }).then(
+      saved => {
+        if (saved) composer.input.notify('info', t('saved'))
+        else composer.input.notify('error', t('commandUnavailable'))
+      },
+      () => {
+        composer.input.notify('error', t('saveFailed'))
+      },
+    )
     return true
   }
 
-  function register(commands: CommandUiContract): () => void {
-    const unregister = commands.register({
-      name: CLOSING_NOTE_COMMAND,
-      label: () => t('commandLabel'),
-      description: () => t('commandDescription'),
-      icon,
-      available: ({ sessionId }) => {
-        if (signal.aborted) return false
-        const composer = resolveComposer(ctx, sessionId)
-        if (composer === undefined) return false
-        const snapshot = composer.input.state.getSnapshot()
-        if (snapshot.phase === 'adjudicating') return snapshot.draft.trim() === CLOSING_NOTE_TOKEN
-        if (snapshot.phase !== 'plain') return false
-        return snapshot.draft === '' || trailingCommandPrefix(snapshot.draft) !== undefined
-      },
-      ui: { kind: 'action', run: ({ sessionId }) => run(sessionId) },
+  function register(inputTriggers: InputTriggerServiceContract): () => void {
+    const source = createSlashCommandSource<{ readonly sessionId: SessionId }, unknown, unknown, InputTriggerCandidate['icon']>({
+      name: 'dsh-session-caesura',
+      showGroupTitle: false,
+      commands: [{
+        name: CLOSING_NOTE_COMMAND,
+        label: () => t('commandLabel'),
+        description: () => t('commandDescription'),
+        hint: () => t('commandHint'),
+        icon: icon === undefined ? undefined : () => icon,
+        attachments: true,
+        available: () => !signal.aborted,
+        submit: ({ session: { sessionId } }) => executeClaim(sessionId),
+      }],
     })
-    return () => {
-      for (const timer of timers) clearTimeout(timer)
-      timers.clear()
-      unregister()
-    }
+    return inputTriggers.registerSource(source as unknown as InputTriggerSource)
   }
 
   return { register, takeDirect }

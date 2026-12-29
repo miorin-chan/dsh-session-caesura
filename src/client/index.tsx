@@ -6,7 +6,8 @@ import {
   IconCheckOutlineRegular, IconCopyOutlineRegular, IconSendOutlineRegular, Tooltip, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-commands/client'
+import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import { matchLeadingCommand } from '@miorin/dsh-client-micro-ui/slash-command'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -15,7 +16,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { canSaveDraft, createNoteStore, emptyComposer, hasDraft, sameDraft, type ClosingNote } from '../lib/notes.js'
-import { CLOSING_NOTE_TOKEN, createClosingNoteCommand } from './commands.js'
+import { CLOSING_NOTE_COMMAND, createClosingNoteCommand } from './commands.js'
 import { beginNoteExit, NoteAction, NoteTime, RestIcon, UndoIcon, styles, useNoteCopy } from './appearance.js'
 import { captureNoteRecipient, composerOpen, NoteRecipientChanged, resolveComposer, restoreDraft, sendNote, withNoteLock } from './composer.js'
 import { ComposerKeyboardFrame, observePrimaryModifier, primaryModifier, useComposerSaveAnchor } from './keyboard.js'
@@ -57,8 +58,8 @@ export function apply(ctx: Context): void {
     t: key => commandText(key),
     icon: ClosingNoteCommandIcon,
   })
-  const commandFiber = ctx.inject?.(['commandUi'], scope => {
-    const dispose = command.register(scope.commandUi)
+  const commandFiber = ctx.inject?.(['inputTriggers'], scope => {
+    const dispose = command.register(scope.inputTriggers)
     scope.effect?.(() => dispose, `${namespace}: command`)
   })
   ctx.effect(() => () => {
@@ -120,7 +121,8 @@ export function apply(ctx: Context): void {
       const [modHeld, resetModHeld] = useModHeld()
       const available = targetSeq !== undefined && ready && !blocked && allowed && canSaveDraft(input)
         && (append || (!running && input.queue.length === 0))
-      const directCandidate = input.draft.endsWith(CLOSING_NOTE_TOKEN)
+      const directCandidate = input.phase === 'plain' && matchLeadingCommand(input.draft, CLOSING_NOTE_COMMAND) !== undefined
+      const slashInput = input.phase !== 'plain' || input.draft.trimStart().startsWith('/')
       const save = useCallback(() => {
         if (!available || targetSeq === undefined || active.current || saver.busy(sessionId)) return
         const composer = resolveComposer(ctx, sessionId)
@@ -146,8 +148,8 @@ export function apply(ctx: Context): void {
       const nativeAction = running ? blocked || !hasDraft(input) : !hasDraft(input) && (canContinue || input.queue.length > 0)
       const showRest = append ? allowed && !nativeAction && input.phase !== 'sending' : available && (modHeld || saving === sessionId)
       const { anchor, card } = useComposerSaveAnchor({
-        append, nativeAction, save, claimCommand,
-        intercept: directCandidate || (append ? showRest && hasDraft(input) : available),
+        append: append && !slashInput, nativeAction, save, claimCommand,
+        intercept: directCandidate || (append ? showRest && hasDraft(input) && !slashInput : available),
       })
       const restButton = useRef<HTMLButtonElement>(null)
       const currentFeedback = feedback?.sessionId === sessionId ? feedback : null

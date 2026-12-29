@@ -1,20 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
-  createObservableSource,
   createTestContext,
   installDomEnvironment,
   loadClientBundle,
 } from '@miorin/dsh-plugin-test-kit'
-import { stripTrailingCommand } from '../lib/notes.js'
+import { createCommandTest } from '@miorin/dsh-plugin-test-kit/command-test'
+import type { DraftSnapshot } from '@deepseek-ai/dsh-client-ui-conversation/client'
 
+const RESOLVE_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const keyOf = (session: string) => `dsh.closing-note.${session}`
-const emptyDraft = () => ({ draft: '', draftRev: 0, phase: 'plain', attachmentIds: [], occurrences: [], queue: [] })
 
-function fakeUiConversation() {
+function fakeUiConversation(turnOrder: number[]) {
   const chat = {
     timeline: {
-      turnOrder: [1],
+      turnOrder,
       turns: new Map([[1, { end: { seq: 42 } }]]),
     },
   }
@@ -25,155 +26,194 @@ function fakeUiConversation() {
   }
 }
 
-test('registers the closing-note command and saves or appends drafts with localized copy', async () => {
+test('registers leading /closing-note claim command with localized search, references, quotes, and refusals', async t => {
   const domEnv = installDomEnvironment({ fromUrl: import.meta.url })
   domEnv.window.matchMedia = () => ({ matches: true }) as MediaQueryList
-  try {
-    const loaded = loadClientBundle(new URL('../client.js', import.meta.url), {
-      expectedId: '@miorin/dsh-session-caesura',
-      primitiveOverrides: {
-        isDarwinDesktop: () => false,
-        UserMessageBubble: () => null,
-        IconCheckOutlineRegular: () => null,
-        IconCopyOutlineRegular: () => null,
-        IconSendOutlineRegular: () => null,
-        Tooltip: ({ children }: { children: unknown }) => children,
-        writeClipboard: async () => true,
-        formatQuoteText: (text: string) => text,
-      },
-    })
-    const calls: string[] = []
-    const contributions = new Map<string, {
-      label(): string
-      description(): string
-      available(session: { sessionId: string }): boolean
-      ui: { kind: string; run(session: { sessionId: string }): void }
-    }>()
-    const notices: Array<{ level: string; text: string }> = []
-    let persistCount = 0
-    const draftSource = createObservableSource(emptyDraft())
-    const setRawDraft = (next: Partial<ReturnType<typeof emptyDraft>>) => {
-      draftSource.set(prev => ({ ...prev, ...next }))
-    }
-    const input = {
-      get draftSnapshot() { return { text: draftSource.getSnapshot().draft, references: [] } },
-      state: draftSource,
-      setDraft: (text: string) => {
-        draftSource.set(prev => ({ ...prev, draft: text, draftRev: prev.draftRev + 1 }))
-      },
-      notify: (level: 'info' | 'error', text: string) => { notices.push({ level, text }) },
-      persistCurrentDraft: () => { persistCount++ },
-      removeAttachment: () => {},
-    }
-    const session = {
-      getSnapshot: () => ({
-        openState: 'open', removed: false, pendingSubmissions: [], subagent: null, running: false,
-      }),
-    }
-    const binding = { sessionId: 'session', ctx: {}, session }
-    const commandUi = {
-      register: (contribution: {
-        name: string
-        label(): string
-        description(): string
-        available(session: { sessionId: string }): boolean
-        ui: { kind: string; run(session: { sessionId: string }): void }
-      }) => {
-        contributions.set(contribution.name, contribution)
-        return () => { contributions.delete(contribution.name) }
-      },
-      dismiss: () => {},
-      decorate: () => () => {},
-      popupFor: () => undefined,
-    }
-    const ctx = createTestContext({
-      activeLocale: 'en',
-      services: {
-        commandUi,
-        uiConversation: fakeUiConversation(),
-        sessions: { binding: (id: string) => (id === 'session' ? binding : undefined) },
-        conversation: {
-          blocks: { storeFor: () => ({ subscribe: () => () => {}, getSnapshot: () => undefined }) },
-          input: { for: () => input },
-          resolveDraftAttachments: () => [],
-          releaseDraftAttachments: () => {},
-        },
-      },
-    })
-    loaded.plugin.apply(ctx)
-    assert.ok(ctx.locale.hasNamespace('dsh-session-caesura'))
-    assert.ok(ctx.slots.has('conversation.input.right'))
-    assert.ok(ctx.slots.has('conversation.chat.turnTail'))
-    assert.equal(domEnv.document.head.querySelectorAll('style').length, 1)
-    const contribution = contributions.get('closing-note')
-    assert.ok(contribution)
-    assert.equal(contribution.label(), 'Save as closing note')
-    assert.equal(contribution.description(), 'Save the entered text as a closing note at the end of this conversation')
-    assert.equal(contribution.ui.kind, 'action')
-    setRawDraft({ draft: '/closing-note' })
-    assert.equal(contribution.available({ sessionId: 'session' }), true)
-    setRawDraft({ draft: '正文/closing-note' })
-    assert.equal(contribution.available({ sessionId: 'session' }), true)
-    setRawDraft({ draft: '正文' })
-    assert.equal(contribution.available({ sessionId: 'session' }), false)
-
-    // Native menu pick: the command token is consumed before the action runs.
-    setRawDraft({ draft: '第一段内容', phase: 'plain' })
-    contribution.ui.run({ sessionId: 'session' })
-    await new Promise(resolve => setImmediate(resolve))
-    assert.equal(draftSource.getSnapshot().draft, '')
-    assert.equal(persistCount, 1)
-    assert.deepEqual(notices.at(-1), { level: 'info', text: 'Closing note saved' })
-    assert.deepEqual(JSON.parse(domEnv.localStorage.getItem(keyOf('session'))!).text, '第一段内容')
-    assert.equal(JSON.parse(domEnv.localStorage.getItem(keyOf('session'))!).endSeq, 42)
-
-    // Existing note: another command appends a paragraph.
-    setRawDraft({ draft: '第二段内容', phase: 'plain' })
-    contribution.ui.run({ sessionId: 'session' })
-    await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(JSON.parse(domEnv.localStorage.getItem(keyOf('session'))!).text, '第一段内容\n\n第二段内容')
-    assert.equal(draftSource.getSnapshot().draft, '')
-
-    // Refusal keeps the draft and reports why.
-    setRawDraft({ draft: '' })
-    contribution.ui.run({ sessionId: 'session' })
-    await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(notices.at(-1), { level: 'error', text: 'Enter something in the composer first' })
-    calls.push('done')
-
-    await ctx.dispose()
-    ctx.assertClean([draftSource])
-    assert.equal(contributions.has('closing-note'), false)
-    assert.equal(domEnv.document.head.querySelectorAll('style').length, 0)
-    assert.deepEqual(calls, ['done'])
-  } finally {
+  const app = createCommandTest({ resolveFrom: RESOLVE_ROOT, locale: 'en', sessionId: 'session-1' })
+  t.after(() => {
+    app.dispose()
     domEnv.restore()
-  }
-})
+  })
 
-test('direct command syntax strips only a trailing command token', () => {
-  for (const prefix of ['正文', 'hello', '正文 ', '正文，', '']) {
-    assert.equal(stripTrailingCommand({ text: `${prefix}/closing-note`, references: [] }, '/closing-note')?.text, prefix)
-  }
-  assert.equal(stripTrailingCommand({ text: '正文/closing', references: [] }, '/closing-note'), undefined)
-  assert.equal(stripTrailingCommand({
-    text: '/task/closing-note', command: { token: '/task/closing-note ' }, references: [],
-  }, '/closing-note'), undefined, 'never truncate a semantic command chip')
-  assert.deepEqual(stripTrailingCommand({
-    text: '/task next/closing-note', command: { token: '/task ' }, references: [],
-  }, '/closing-note'), { text: '/task next', command: { token: '/task ' }, references: [] })
-  assert.deepEqual(
-    stripTrailingCommand({
-      text: '正文/closing-note',
-      references: [{ offset: 0, length: 2, source: 'file', ref: 'a.md', label: 'a.md', clipboardText: '正文' }],
-    }, '/closing-note'),
-    {
-      text: '正文',
-      references: [{ offset: 0, length: 2, source: 'file', ref: 'a.md', label: 'a.md', clipboardText: '正文' }],
+  const loaded = loadClientBundle(new URL('../client.js', import.meta.url), {
+    expectedId: '@miorin/dsh-session-caesura',
+    primitiveOverrides: {
+      isDarwinDesktop: () => false,
+      UserMessageBubble: () => null,
+      IconCheckOutlineRegular: () => null,
+      IconCopyOutlineRegular: () => null,
+      IconSendOutlineRegular: () => null,
+      Tooltip: ({ children }: { children?: unknown }) => children,
+      writeClipboard: async () => true,
+      formatQuoteText: (text: string) => text,
     },
+  })
+
+  let currentDraft: DraftSnapshot = { text: '', references: [] }
+  let setDraftCalls = 0
+  const turnOrder = [1]
+  const inputAdapter = {
+    get draftSnapshot() { return currentDraft },
+    state: app.input.state,
+    setDraft: (text: string) => {
+      setDraftCalls++
+      currentDraft = { text, references: [] }
+      app.input.setDraft(text)
+    },
+    notify: (level: string, text: string) => app.input.notify(level, text),
+    persistCurrentDraft: () => {},
+    removeAttachment: () => {},
+  }
+  const session = {
+    getSnapshot: () => ({
+      openState: 'open', removed: false, pendingSubmissions: [], subagent: null, running: false,
+    }),
+  }
+  const binding = { sessionId: 'session-1', ctx: app.actx, session }
+  const ctx = createTestContext({
+    activeLocale: 'en',
+    services: {
+      inputTriggers: app.inputTriggers,
+      uiConversation: fakeUiConversation(turnOrder),
+      sessions: { binding: (id: string) => (id === 'session-1' ? binding : undefined) },
+      conversation: {
+        blocks: { storeFor: () => ({ subscribe: () => () => {}, getSnapshot: () => undefined }) },
+        input: { for: () => inputAdapter },
+        resolveDraftAttachments: () => [],
+        releaseDraftAttachments: () => {},
+      },
+    },
+  })
+  loaded.plugin.apply(ctx)
+
+  assert.ok(ctx.locale.hasNamespace('dsh-session-caesura'))
+  assert.ok(ctx.slots.has('conversation.input.right'))
+  assert.ok(ctx.slots.has('conversation.chat.turnTail'))
+  assert.equal(domEnv.document.head.querySelectorAll('style').length, 1)
+
+  const editDraft = async (draft: DraftSnapshot, attachmentIds: readonly string[] = []) => {
+    currentDraft = draft
+    await app.edit(draft.text, attachmentIds)
+  }
+
+  // Appears only at the leading position with localized face and hint.
+  await editDraft({ text: '/', references: [] })
+  assert.deepEqual(app.rows().map(row => row.name), ['closing-note'])
+  const [row] = app.rows()
+  assert.equal(row.label, 'Save as closing note')
+  assert.equal(row.hint, 'Write a closing note')
+  assert.equal(row.description, 'Save text and attachments as a closing note at the end of this conversation')
+
+  await editDraft({ text: 'prefix /', references: [] })
+  assert.deepEqual(app.rows(), [])
+
+  // Searches label and name, not description.
+  await editDraft({ text: '/save', references: [] })
+  assert.deepEqual(app.rows().map(row => row.name), ['closing-note'])
+  await editDraft({ text: '/attachments', references: [] })
+  assert.deepEqual(app.rows(), [])
+
+  // Menu pick and Space enter claimed mode without executing or saving.
+  await editDraft({ text: '/closing', references: [] })
+  app.pick('closing-note')
+  await app.flush()
+  assert.equal(app.claim?.token, '/closing-note ')
+  assert.equal(app.claim?.hint, 'Write a closing note')
+  assert.equal(app.claim?.attachments, true)
+  assert.equal(domEnv.localStorage.getItem(keyOf('session-1')), null)
+
+  await editDraft({ text: '/closing-note', references: [] })
+  assert.equal(app.controller.onSpace(), true)
+  await app.flush()
+  assert.equal(app.claim?.token, '/closing-note ')
+  assert.equal(domEnv.localStorage.getItem(keyOf('session-1')), null)
+
+  // Draft restore resolves the claim via matchClaim.
+  const restored = await app.controller.resolveClaim('/closing-note', new AbortController().signal)
+  assert.equal(restored?.token, '/closing-note ')
+  assert.equal(restored?.attachments, true)
+
+  // Direct submission with shifted reference & quote offsets leaves composer clearing to DSH.
+  const quoteText = '> quoted'
+  await editDraft({
+    text: '/closing-note @a.md > quoted',
+    command: { token: '/closing-note ' },
+    references: [{
+      offset: 14, length: 5, source: 'file', ref: 'a.md', label: 'a.md', clipboardText: '@a.md',
+    }],
+    quotes: [{ offset: 20, length: quoteText.length, text: 'quoted' }],
+  })
+  const firstOutcome = await app.adjudicate()
+  assert.ok(firstOutcome && firstOutcome !== 'handled' && 'claim' in firstOutcome)
+  const prevState = app.input.state.getSnapshot()
+  app.input.state.set({ ...prevState, phase: 'submitting' })
+  const firstResult = await firstOutcome.claim.submit('@a.md > quoted', app.actx, [])
+  app.input.state.set(prevState)
+  assert.deepEqual(firstResult, { kind: 'success', text: 'Closing note saved' })
+  assert.equal(setDraftCalls, 0, 'claim.submit lets DSH clear the draft on success')
+  assert.deepEqual(JSON.parse(domEnv.localStorage.getItem(keyOf('session-1'))!), {
+    text: '@a.md > quoted',
+    references: [{
+      offset: 0, length: 5, source: 'file', ref: 'a.md', label: 'a.md', clipboardText: '@a.md',
+    }],
+    quotes: [{ offset: 6, length: quoteText.length, text: 'quoted' }],
+    endSeq: 42,
+    attachments: [],
+    savedAt: JSON.parse(domEnv.localStorage.getItem(keyOf('session-1'))!).savedAt,
+  })
+
+  // Attachment-bearing command passes matchEnter adjudication.
+  await editDraft({ text: '/closing-note with file', references: [] }, ['att-1'])
+  const withAttachment = await app.adjudicate()
+  assert.ok(withAttachment && withAttachment !== 'handled' && 'claim' in withAttachment)
+  assert.equal(withAttachment.claim.attachments, true)
+
+  // Appending second paragraph via leading command.
+  await editDraft({ text: '/closing-note second paragraph', references: [] })
+  const secondOutcome = await app.adjudicate()
+  assert.ok(secondOutcome && secondOutcome !== 'handled' && 'claim' in secondOutcome)
+  assert.deepEqual(await secondOutcome.claim.submit('second paragraph', app.actx, []), {
+    kind: 'success',
+    text: 'Closing note saved',
+  })
+  assert.equal(
+    JSON.parse(domEnv.localStorage.getItem(keyOf('session-1'))!).text,
+    '@a.md > quoted\n\nsecond paragraph',
   )
-  assert.equal(stripTrailingCommand({
-    text: '正文/closing-note',
-    references: [{ offset: 1, length: 5, source: 'file', ref: 'a.md', label: 'a.md', clipboardText: '正文/clo' }],
-  }, '/closing-note'), undefined)
+
+  // Empty command refuses cleanly.
+  await editDraft({ text: '/closing-note   ', references: [] })
+  const emptyOutcome = await app.adjudicate()
+  assert.ok(emptyOutcome && emptyOutcome !== 'handled' && 'claim' in emptyOutcome)
+  assert.deepEqual(await emptyOutcome.claim.submit('  ', app.actx, []), {
+    kind: 'error',
+    text: 'Type a closing note or attach a file after /closing-note',
+  })
+
+  // Storage failure returns saveFailed error without clearing.
+  domEnv.localStorage.setBlocked({ write: true })
+  await editDraft({ text: '/closing-note blocked', references: [] })
+  const blockedOutcome = await app.adjudicate()
+  assert.ok(blockedOutcome && blockedOutcome !== 'handled' && 'claim' in blockedOutcome)
+  assert.deepEqual(await blockedOutcome.claim.submit('blocked', app.actx, []), {
+    kind: 'error',
+    text: 'Could not save the note. Your draft is still in the composer.',
+  })
+  domEnv.localStorage.setBlocked(false)
+
+  // Unavailable session refuses cleanly.
+  domEnv.localStorage.removeItem(keyOf('session-1'))
+  turnOrder.length = 0
+  await editDraft({ text: '/closing-note no turn', references: [] })
+  const unavailableOutcome = await app.adjudicate()
+  assert.ok(unavailableOutcome && unavailableOutcome !== 'handled' && 'claim' in unavailableOutcome)
+  assert.deepEqual(await unavailableOutcome.claim.submit('no turn', app.actx, []), {
+    kind: 'error',
+    text: 'This conversation cannot save a closing note right now',
+  })
+
+  await ctx.dispose()
+  ctx.assertClean()
+  assert.deepEqual([...app.sources].map(s => s.name), ['command'])
+  assert.equal(domEnv.document.head.querySelectorAll('style').length, 0)
 })

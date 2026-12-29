@@ -169,9 +169,9 @@ for (const transportFirst of [true, false]) {
     roots.act(() => { assert.equal(clickIcon(), true) })
     assert.deepEqual(forwarded, [draft.draft, draft.draft])
     forwarded.length = 0
-    // On a blank Hero there is no completed turn. A direct command or one pasted
-    // without an active native menu must be refused, never sent as a prompt.
-    for (const text of ['private/closing-note', 'private /closing-note', '/closing-note']) {
+    // On a blank Hero there is no completed turn. A direct leading command
+    // must be refused, never sent as a prompt.
+    for (const text of ['/closing-note private', '/closing-note   ', '/closing-note']) {
       roots.act(() => setDraft(text))
       await roots.act(async () => { assert.equal(enter(), true) })
       assert.equal(input.getSnapshot().draft, text)
@@ -179,7 +179,7 @@ for (const transportFirst of [true, false]) {
       assert.equal(read(), undefined)
       assert.deepEqual(forwarded, [])
     }
-    roots.act(() => setDraft('private /closing-note'))
+    roots.act(() => setDraft('/closing-note private'))
     await roots.act(async () => {
       assert.equal(clickIcon(), false, 'clicking a child of Send must not forward an unavailable command')
       tree.container.querySelector<HTMLButtonElement>('[data-acp-primary-stop]')!.click()
@@ -200,10 +200,15 @@ for (const transportFirst of [true, false]) {
     assert.equal(input.getSnapshot().draft, '')
     roots.act(() => setDraft('append'))
     await roots.act(async () => { assert.equal(enter(), true) })
-    roots.act(() => setDraft('私密/closing-note'))
+    roots.act(() => setDraft('/closing-note 私密'))
     await roots.act(async () => { assert.equal(enter(), true) })
     assert.equal(read(), `${draft.draft}\n\nappend\n\n私密`)
     assert.deepEqual(forwarded, [])
+    // Other leading slash commands pass through even when a closing note already exists.
+    roots.act(() => setDraft('/goal finish'))
+    roots.act(() => { assert.equal(enter(), false) })
+    assert.deepEqual(forwarded, ['/goal finish'])
+    forwarded.length = 0
     roots.act(() => setDraft(''))
     roots.act(() => { assert.equal(enter(mod), false, 'an empty composer leaves queue actions to its owner') })
     assert.deepEqual(forwarded, [''])
@@ -249,7 +254,7 @@ for (const transportFirst of [true, false]) {
     roots.act(() => {
       localStorage.removeItem(keyOf('s'))
       dom.dispatchStorageEvent({ key: keyOf('s') })
-      setDraft('private click/closing-note')
+      setDraft('/closing-note private click')
     })
     await roots.act(async () => {
       assert.equal(clickIcon(), false)
@@ -784,6 +789,7 @@ test('formats closing-note clocks locally and serializes quotes and references w
     const ctx = createTestContext({
       services: {
         inputTriggers: {
+          registerSource: () => () => {},
           sessionOf: () => ({ serializeReference: async (source: string, ref: string) => `[${source}:${ref}]` }),
         },
         sessions: { binding: () => binding },

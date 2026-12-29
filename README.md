@@ -8,10 +8,11 @@ Save a private closing note at the end of a conversation to record progress or t
   or press `Mod+Enter` to save the first closing note.
 - Once a note exists, `𝄽` stays at the send slot so clicking it or pressing `Enter` appends your draft (preserving text,
   `@` mentions, quotes, and files in this browser).
-- End the draft with `/closing-note` and press `Enter`, or choose the command from the slash menu.
-  When the menu is closed, both `Enter` and the send button still recognize the complete command
-  and keep the note private.
+- Or start the draft with `/closing-note` (choose it from the slash menu or press `Space`),
+  type your note, and press `Enter`.
+  Both `Enter` and the send button keep a leading `/closing-note` local even when pasted.
   If saving is unavailable, the draft stays in place.
+  Other leading `/` commands continue to go to DSH even when a closing note already exists.
 - These shortcuts also work in ACP conversations.
   Before you save the first note, ordinary `Enter` still sends a message.
 - Use **Copy**, **Rewind** (restores to an empty composer for editing), or **Send** (submits as a message,

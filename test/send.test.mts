@@ -63,7 +63,10 @@ async function renderNote(t: TestContext) {
     sessions: { binding: () => binding },
     remoteAccess: { source: (_kind: string, _id: string, action: string) => ({ getSnapshot: () => !blocked.has(action) }) },
     acpActiveSession: active,
-    inputTriggers: { sessionOf: () => ({ serializeReference: async (_source: string, ref: string) => ref }) },
+    inputTriggers: {
+      registerSource: () => () => {},
+      sessionOf: () => ({ serializeReference: async (_source: string, ref: string) => ref }),
+    },
     conversation: {
       blocks: { storeFor: () => ({ subscribe: () => () => {}, getSnapshot: () => undefined }) },
       input: { for: () => shell }, fileUploads: uploads,

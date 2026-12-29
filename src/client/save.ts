@@ -21,17 +21,26 @@ export interface ClosingNoteSaveRequest {
   readonly append: boolean
   readonly targetSeq: number
   readonly persistDraft?: () => void
+  /** Set false when DSH's `CommandClaim` submit clears the draft and attachments on success. */
+  readonly clearComposer?: boolean
+}
+
+function sameRevisionAndAttachments(a: InputState, b: InputState): boolean {
+  return a.draftRev === b.draftRev && a.attachmentIds.length === b.attachmentIds.length
+    && a.attachmentIds.every((id, index) => id === b.attachmentIds[index])
 }
 
 export function createClosingNoteSaver({ ctx, notes, signal }: ClosingNoteSaverDeps) {
   const inFlight = new Set<string>()
 
   async function save(request: ClosingNoteSaveRequest): Promise<boolean> {
-    const { sessionId, before, append, targetSeq } = request
+    const { sessionId, before, append, targetSeq, clearComposer = true } = request
+    const matchesBefore = (latest: InputState) =>
+      clearComposer ? sameDraft(before, latest) : sameRevisionAndAttachments(before, latest)
     if (inFlight.has(sessionId)) return false
     const composer = resolveComposer(ctx, sessionId)
     if (composer === undefined || !composerOpen(ctx, composer)
-      || !sameDraft(before, composer.input.state.getSnapshot())) return false
+      || !matchesBefore(composer.input.state.getSnapshot())) return false
     const draft = request.draft ?? composer.input.draftSnapshot
     inFlight.add(sessionId)
     try {
@@ -45,7 +54,7 @@ export function createClosingNoteSaver({ ctx, notes, signal }: ClosingNoteSaverD
         await withNoteLock(sessionId, () => {
           const latest = composer.input.state.getSnapshot()
           const session = composer.binding.session.getSnapshot()
-          if (signal.aborted || !composerOpen(ctx, composer) || !sameDraft(before, latest)) return
+          if (signal.aborted || !composerOpen(ctx, composer) || !matchesBefore(latest)) return
           const existing = notes.decode(notes.read(sessionId))
           if (existing === null && (append || session.running || latest.queue.length > 0)) return
           notes.append(sessionId, {
@@ -54,11 +63,13 @@ export function createClosingNoteSaver({ ctx, notes, signal }: ClosingNoteSaverD
             attachments: media,
           })
           committed = true
-          composer.input.setDraft('')
-          if (request.persistDraft !== undefined) request.persistDraft()
-          else composer.input.persistCurrentDraft?.()
-          for (const attachment of attachments) composer.input.removeAttachment(attachment.id)
-          composer.conversation.releaseDraftAttachments(attachments)
+          if (clearComposer) {
+            composer.input.setDraft('')
+            if (request.persistDraft !== undefined) request.persistDraft()
+            else composer.input.persistCurrentDraft?.()
+            for (const attachment of attachments) composer.input.removeAttachment(attachment.id)
+            composer.conversation.releaseDraftAttachments(attachments)
+          }
         })
       } finally {
         if (!committed) await removeMedia(media)
