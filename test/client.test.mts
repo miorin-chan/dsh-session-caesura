@@ -127,6 +127,7 @@ for (const transportFirst of [true, false]) {
       dom.restore()
     })
     const forwarded: string[] = []
+    const controls: string[] = []
     // Like ACP, a transport can own a default-order capture layer and a portaled primary action.
     const forward = () => forwarded.push(input.getSnapshot().draft)
     const registerTransport = () => ctx.slots.register({ name: 'conversation.hero.frame', id: 'send' },
@@ -144,12 +145,17 @@ for (const transportFirst of [true, false]) {
       h('div', { contentEditable: true, 'data-composer-input': '' }),
       h('div', null, h('div', null,
         loaded.createSlotElement(ctx.slots.require('conversation.input.right'), { ownerProps: props }),
-        h('button', { 'aria-busy': false, 'data-acp-primary': '', onClick: forward }))),
+        h('button', { 'data-acp-primary': '', 'data-acp-primary-stop': '', onClick: () => controls.push('stop') }),
+        h('button', { 'data-acp-primary': '', 'data-acp-resume-queue': '', onClick: () => controls.push('resume') }),
+        h('button', { 'aria-busy': false, 'data-acp-primary': transportFirst ? '' : undefined, onClick: forward },
+          h('svg', null, h('path'))))),
     )
     const layers = ctx.slots.entriesOfSlot('conversation.hero.frame')
     const tree = roots.mount(layers.reduceRight((child, entry) => h(entry.component, null, child), card))
     const editor = tree.container.querySelector<HTMLElement>('[data-composer-input]')!
-    const primary = tree.container.querySelector<HTMLButtonElement>('[data-acp-primary]')!
+    const primary = tree.container.querySelector<HTMLButtonElement>('button[aria-busy="false"]')!
+    const clickIcon = () => primary.querySelector('path')!.dispatchEvent(
+      new window.MouseEvent('click', { detail: 1, cancelable: true, bubbles: true }))
     const read = () => JSON.parse(localStorage.getItem(keyOf('s')) ?? 'null')?.text
     const enter = (init: KeyboardEventInit = {}, target = editor) => {
       const event = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })
@@ -160,7 +166,8 @@ for (const transportFirst of [true, false]) {
     const mod = transportFirst ? { metaKey: true } : { ctrlKey: true }
     document.documentElement.dataset.platform = transportFirst ? 'darwin' : 'win32'
     roots.act(() => { assert.equal(enter(), false) })
-    assert.deepEqual(forwarded, [draft.draft])
+    roots.act(() => { assert.equal(clickIcon(), true) })
+    assert.deepEqual(forwarded, [draft.draft, draft.draft])
     forwarded.length = 0
     // On a blank Hero there is no completed turn. A direct command or one pasted
     // without an active native menu must be refused, never sent as a prompt.
@@ -172,12 +179,22 @@ for (const transportFirst of [true, false]) {
       assert.equal(read(), undefined)
       assert.deepEqual(forwarded, [])
     }
+    roots.act(() => setDraft('private /closing-note'))
+    await roots.act(async () => {
+      assert.equal(clickIcon(), false, 'clicking a child of Send must not forward an unavailable command')
+      tree.container.querySelector<HTMLButtonElement>('[data-acp-primary-stop]')!.click()
+      tree.container.querySelector<HTMLButtonElement>('[data-acp-resume-queue]')!.click()
+    })
+    assert.equal(notices.pop(), 'error')
+    assert.deepEqual(controls, ['stop', 'resume'])
+    assert.deepEqual(forwarded, [])
     chat.timeline.turnOrder.push(1)
     roots.act(() => setDraft(draft.draft))
     await roots.act(async () => {
       assert.equal(enter(mod), true)
       assert.deepEqual(forwarded, [], 'the private save must precede the transport capture layer')
       assert.equal(enter(), true, 'a second Enter cannot leak a private draft while the save is pending')
+      assert.equal(clickIcon(), false, 'the covered send button cannot forward a pending save')
     })
     assert.equal(read(), draft.draft)
     assert.equal(input.getSnapshot().draft, '')
@@ -228,6 +245,33 @@ for (const transportFirst of [true, false]) {
     })
     await roots.act(async () => { assert.equal(enter(mod, primary), true) })
     assert.equal(read(), 'keep this')
+    assert.deepEqual(forwarded, [])
+    roots.act(() => {
+      localStorage.removeItem(keyOf('s'))
+      dom.dispatchStorageEvent({ key: keyOf('s') })
+      setDraft('private click/closing-note')
+    })
+    await roots.act(async () => {
+      assert.equal(clickIcon(), false)
+      primary.click() // Synthetic click from keyboard activation during command saving.
+    })
+    assert.equal(read(), 'private click')
+    roots.act(() => setDraft('keyboard activation'))
+    await roots.act(async () => { primary.click() })
+    assert.equal(read(), 'private click\n\nkeyboard activation')
+    assert.deepEqual(forwarded, [])
+    roots.act(() => {
+      localStorage.removeItem(keyOf('s'))
+      dom.dispatchStorageEvent({ key: keyOf('s') })
+      setDraft('focused button')
+      primary.focus()
+    })
+    await roots.act(async () => {
+      const key = new window.KeyboardEvent('keydown', { key: ' ', ...mod, bubbles: true, cancelable: true })
+      primary.dispatchEvent(key)
+      assert.ok(key.defaultPrevented)
+    })
+    assert.equal(read(), 'focused button')
     assert.deepEqual(forwarded, [])
   })
 }
@@ -498,6 +542,9 @@ test('registers localized slots and keeps the rest active for the current saved 
       assert.equal(disabledTip.getAttribute('data-label'), 'append')
       assert.equal(disabledTip.getAttribute('data-disabled'), 'true')
       assert.equal(disabledButton.disabled, true)
+      roots.act(() => setDraftState({ ...empty, queue: [{ id: 'queued' }] }))
+      assert.ok(!getSaveButton(), 'an empty draft leaves the native queue resume button visible')
+      roots.act(() => setDraftState(empty))
       roots.act(() => { sessionSource.set({ ...openSession, running: true }) })
       assert.ok(!getSaveButton())
       roots.act(() => { setDraftState({ ...empty, attachmentIds: ['image'] }) })

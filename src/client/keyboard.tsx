@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
-import type { KeyboardEvent, PropsWithChildren } from 'react'
+import type { KeyboardEvent, MouseEvent, PropsWithChildren } from 'react'
 import { isDarwinDesktop } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   isComposingEvent,
@@ -11,8 +11,9 @@ import { findNativePrimaryButton } from './tooltip.js'
 interface SaveAction {
   readonly anchor: HTMLElement
   readonly append: boolean
+  readonly nativeAction: boolean
   save(): void
-  takeEnter(): boolean
+  claimCommand(composing: boolean): boolean
 }
 
 type AttachSaveAction = (card: HTMLElement, action: SaveAction) => () => void
@@ -49,46 +50,55 @@ export function ComposerKeyboardFrame({ children }: PropsWithChildren) {
     return () => { if (actions.get(card) === action) actions.delete(card) }
   }, [actions])
 
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
-    if (event.key !== 'Enter' || (event.metaKey && event.ctrlKey)
-      || event.altKey || event.shiftKey || event.getModifierState('AltGraph')
-      || event.repeat || event.defaultPrevented || isComposingEvent(event)) return
-    const target = event.target
-    if (!(target instanceof HTMLElement) || target !== target.ownerDocument.activeElement
-      || !event.currentTarget.contains(target)) return
+  function handleSend(event: KeyboardEvent<HTMLDivElement> | MouseEvent<HTMLDivElement>, target: HTMLElement): void {
+    if (event.defaultPrevented || !event.currentTarget.contains(target)) return
     const card = target.closest<HTMLElement>(composerCard)
-    if (card === null || card.querySelector(highlightedCandidate) !== null) return
+    if (card === null) return
     const action = actions.get(card)
     if (action === undefined || !card.contains(action.anchor) || card.closest(hiddenRegion) !== null) return
     if (target.matches(composerEditor)) {
       const ended = compositionEnd.current
-      if (target.hasAttribute('data-composer-composing') || (ended?.target === target && Date.now() - ended.time < 10)) return
-    } else if (target !== findNativePrimaryButton(card)) return
-    if (action.takeEnter()) {
-      event.preventDefault()
-      event.stopPropagation()
-      return
-    }
+      if (card.querySelector(highlightedCandidate) !== null || target.hasAttribute('data-composer-composing')
+        || (ended?.target === target && Date.now() - ended.time < 10)) return
+    } else if (target !== findNativePrimaryButton(card) || (action.nativeAction && !target.hasAttribute('data-acp-primary'))) return
+    const composing = card.querySelector('[data-composer-composing]') !== null
+    const claimed = action.claimCommand(composing)
     // Recording hides the standard controls. Existing notes still own Send in that composer.
-    if (!action.append && (!primaryModifier(event) || action.anchor.parentElement?.closest(hiddenRegion) != null)) return
+    if (!claimed && !action.append && (!primaryModifier(event) || action.anchor.parentElement?.closest(hiddenRegion) != null)) return
     event.preventDefault()
     event.stopPropagation()
-    action.save()
+    if (!claimed && !composing) action.save()
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    const target = event.target
+    if (!(target instanceof HTMLElement) || target !== target.ownerDocument.activeElement
+      || (event.key !== 'Enter' && !(event.key === ' ' && target instanceof HTMLButtonElement))
+      || (event.metaKey && event.ctrlKey) || event.altKey || event.shiftKey || event.getModifierState('AltGraph')
+      || event.repeat || isComposingEvent(event)) return
+    handleSend(event, target)
+  }
+
+  function onClick(event: MouseEvent<HTMLDivElement>): void {
+    // Both SVG descendants and keyboard-generated clicks activate the actual portaled button.
+    const button = event.target instanceof Element ? event.target.closest('button') : null
+    if (button !== null) handleSend(event, button)
   }
 
   return (
     <ComposerSaveActions.Provider value={attach}>
       <div style={{ display: 'contents' }} data-dsh-session-caesura-frame
         onCompositionEndCapture={event => { compositionEnd.current = { target: event.target, time: Date.now() } }}
-        onKeyDownCapture={onKeyDown}>
+        onKeyDownCapture={onKeyDown} onClickCapture={onClick}>
         {children}
       </div>
     </ComposerSaveActions.Provider>
   )
 }
 
-/** Address both the composer keyboard frame and the card that positions the rest. */
-export function useComposerSaveAnchor(append: boolean, intercept: boolean, save: () => void, takeEnter: () => boolean) {
+/** Address both the composer event frame and the card that positions the rest. */
+export function useComposerSaveAnchor({ append, nativeAction, intercept, save, claimCommand }:
+  Omit<SaveAction, 'anchor'> & { intercept: boolean }) {
   const attach = useContext(ComposerSaveActions)
   const anchor = useRef<HTMLSpanElement>(null)
   const [card, setCard] = useState<HTMLElement | null>(null)
@@ -96,8 +106,8 @@ export function useComposerSaveAnchor(append: boolean, intercept: boolean, save:
   useLayoutEffect(() => {
     const marker = anchor.current
     if (intercept && attach !== null && marker !== null && card !== null) {
-      return attach(card, { anchor: marker, append, save, takeEnter })
+      return attach(card, { anchor: marker, append, nativeAction, save, claimCommand })
     }
-  }, [append, attach, card, intercept, takeEnter, save])
+  }, [append, attach, card, claimCommand, intercept, nativeAction, save])
   return { anchor, card }
 }

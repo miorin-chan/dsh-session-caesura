@@ -156,6 +156,12 @@ test('direct command syntax strips only a trailing command token', () => {
     assert.equal(stripTrailingCommand({ text: `${prefix}/closing-note`, references: [] }, '/closing-note')?.text, prefix)
   }
   assert.equal(stripTrailingCommand({ text: '正文/closing', references: [] }, '/closing-note'), undefined)
+  assert.equal(stripTrailingCommand({
+    text: '/task/closing-note', command: { token: '/task/closing-note ' }, references: [],
+  }, '/closing-note'), undefined, 'never truncate a semantic command chip')
+  assert.deepEqual(stripTrailingCommand({
+    text: '/task next/closing-note', command: { token: '/task ' }, references: [],
+  }, '/closing-note'), { text: '/task next', command: { token: '/task ' }, references: [] })
   assert.deepEqual(
     stripTrailingCommand({
       text: '正文/closing-note',

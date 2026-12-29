@@ -37,6 +37,7 @@ export function sameDraft(a: InputState, b: InputState): boolean {
 export function stripTrailingCommand(draft: DraftSnapshot, token: string): DraftSnapshot | undefined {
   if (!draft.text.endsWith(token)) return undefined
   const end = draft.text.length - token.length
+  if (draft.command !== undefined && draft.command.token.trimEnd().length > end) return undefined
   const spans = [...draft.references, ...(draft.quotes ?? [])]
   if (spans.some(span => span.offset + span.length > end)) return undefined
   return { ...draft, text: draft.text.slice(0, end) }

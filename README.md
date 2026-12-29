@@ -9,7 +9,8 @@ Save a private closing note at the end of a conversation to record progress or t
 - Once a note exists, `𝄽` stays at the send slot so clicking it or pressing `Enter` appends your draft (preserving text,
   `@` mentions, quotes, and files in this browser).
 - End the draft with `/closing-note` and press `Enter`, or choose the command from the slash menu.
-  `Enter` still handles the complete command when the menu is closed.
+  When the menu is closed, both `Enter` and the send button still recognize the complete command
+  and keep the note private.
   If saving is unavailable, the draft stays in place.
 - These shortcuts also work in ACP conversations.
   Before you save the first note, ordinary `Enter` still sends a message.

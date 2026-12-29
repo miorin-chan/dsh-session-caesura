@@ -141,12 +141,14 @@ export function apply(ctx: Context): void {
           setSaving(null)
         })
       }, [append, available, input, inputActions, saver, sessionId, targetSeq])
-      const takeEnter = useCallback(() => saver.busy(sessionId) || command.takeDirect(sessionId), [sessionId])
-      const nativeAction = running ? blocked || !hasDraft(input) : canContinue && !hasDraft(input) && input.queue.length === 0
+      const claimCommand = useCallback((composing = false) => saver.busy(sessionId)
+        || (!composing && command.takeDirect(sessionId)) || directCandidate, [sessionId, directCandidate])
+      const nativeAction = running ? blocked || !hasDraft(input) : !hasDraft(input) && (canContinue || input.queue.length > 0)
       const showRest = append ? allowed && !nativeAction && input.phase !== 'sending' : available && (modHeld || saving === sessionId)
-      const { anchor, card } = useComposerSaveAnchor(
-        append, directCandidate || (append ? showRest && hasDraft(input) : available), save, takeEnter,
-      )
+      const { anchor, card } = useComposerSaveAnchor({
+        append, nativeAction, save, claimCommand,
+        intercept: directCandidate || (append ? showRest && hasDraft(input) : available),
+      })
       const restButton = useRef<HTMLButtonElement>(null)
       const currentFeedback = feedback?.sessionId === sessionId ? feedback : null
       const saveFailed = currentFeedback?.failedDraft !== undefined && sameDraft(currentFeedback.failedDraft, input)
@@ -168,7 +170,7 @@ export function apply(ctx: Context): void {
                   return
                 }
                 if (event.detail === 0) card.querySelector<HTMLElement>('[data-composer-input]')?.focus()
-                if (!takeEnter()) save()
+                if (!claimCommand()) save()
               }}><RestIcon size={24} /></button>
           </Tooltip>}
           {saveFailed && <span role="alert" className="dsh-cn-save-error">{t('saveFailed')}</span>}
