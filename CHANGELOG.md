@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.9 — 2026-12-29
+
+- Switch `/closing-note` from trailing syntax to standard leading slash-command syntax (`/closing-note <text>`),
+  preserving attachments, references, quotes, and paragraph appends.
+- Trailing `<text> /closing-note` drafts are no longer recognized and will be sent
+  as normal chat messages if submitted unchanged.
+  Move `/closing-note ` to the start of any saved draft before pressing `Enter`.
+- Keep private closing-note saves local when competing send handlers are active or when clicking the send button,
+  and retire accepted notes immediately so concurrent views cannot resubmit them.
+- `/closing-note` 改为标准前置斜杠命令写法（`/closing-note 正文`），保留附件、引用、引文偏移与追加模式。
+- 旧的 `正文 /closing-note` 末尾写法不再识别，未修改直接按 `Enter` 会作为普通消息发出；
+  升级后请先把旧草稿中的 `/closing-note ` 移到开头。
+- 在存在其他发送拦截或点击发送按钮时确保私密结语只保存在本地，并在结语被受理后立即退役本地副本以防并发重复提交。
+
 ## 0.1.8 — 2026-12-28
 
 - Size closing notes using the maximum chat bubble width set by DSH.
