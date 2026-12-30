@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10 — 2026-12-30
+
+- Wait for the session inbox to settle before offering or submitting a closing note.
+
 ## 0.1.9 — 2026-12-29
 
 - Switch `/closing-note` from trailing syntax to standard leading slash-command syntax (`/closing-note <text>`),
