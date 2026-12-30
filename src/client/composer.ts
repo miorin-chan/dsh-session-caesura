@@ -5,6 +5,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { formatQuoteText } from '@deepseek-ai/dsh-client-ui-primitives'
 import { emptyComposer, type ClosingNote } from '../lib/notes.js'
+import type { PluginContext } from './index.js'
 
 type DraftToken = { readonly kind: 'text'; text: string } | { readonly kind: 'quote'; readonly text: string }
 interface DraftSpan {
@@ -106,7 +107,7 @@ export interface SemanticInput extends SessionInput {
   persistCurrentDraft?(): void
 }
 
-export function resolveComposer(ctx: Context, sessionId: SessionId) {
+export function resolveComposer(ctx: PluginContext, sessionId: SessionId) {
   const binding = ctx.sessions.binding(sessionId)
   if (binding === undefined) return undefined
   const conversation = ctx.conversation as ConversationController
@@ -125,7 +126,7 @@ export function sessionReady(state: SessionSnapshot): boolean {
   return state.openState === 'open' && !state.removed && state.subagent === null && !state.inbox.hasUnsettled
 }
 
-export function composerOpen(ctx: Context, { binding, conversation }: Composer, needsUpload = false): boolean {
+export function composerOpen(ctx: PluginContext, { binding, conversation }: Composer, needsUpload = false): boolean {
   const { sessionId, session } = binding
   if (ctx.sessions.binding(sessionId) !== binding || !sessionReady(session.getSnapshot())
     || conversation.blocks.storeFor(sessionId).getSnapshot() !== undefined) return false
@@ -163,7 +164,7 @@ interface AcpActiveSession {
 export class NoteRecipientChanged extends Error {}
 
 /** The DSH session id can stay the same across an ACP takeover. Capture before reading local files. */
-export function captureNoteRecipient(ctx: Context, sessionId: SessionId): () => void {
+export function captureNoteRecipient(ctx: PluginContext, sessionId: SessionId): () => void {
   const current = () => {
     const active = (ctx.get('acpActiveSession') as AcpActiveSession | undefined)?.getSnapshot()
     return active?.view === 'conversation' && active.conversationId === sessionId ? active : undefined
@@ -200,7 +201,7 @@ interface ReferenceSerializers {
   } | undefined
 }
 
-export async function sendNote(ctx: Context, composer: Composer, note: ClosingNote, files: readonly File[],
+export async function sendNote(ctx: PluginContext, composer: Composer, note: ClosingNote, files: readonly File[],
   signal: AbortSignal, assertCurrent: () => void): Promise<void> {
   const { binding, conversation } = composer
   const triggers = ctx.get('inputTriggers') as ReferenceSerializers | undefined

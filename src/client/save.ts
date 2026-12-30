@@ -1,15 +1,15 @@
-import type { Context } from '@deepseek-ai/cordis'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { DraftSnapshot, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { sameDraft } from '../lib/notes.js'
 import { composerOpen, resolveComposer, withNoteLock } from './composer.js'
+import type { PluginContext } from './index.js'
 import { removeMedia, storeMedia } from './media.js'
 
 type NoteStore = ReturnType<typeof import('../lib/notes.js').createNoteStore>
 type SessionId = SessionSnapshot['sessionId']
 
 export interface ClosingNoteSaverDeps {
-  readonly ctx: Context
+  readonly ctx: PluginContext
   readonly notes: NoteStore
   readonly signal: AbortSignal
 }

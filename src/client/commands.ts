@@ -1,4 +1,3 @@
-import type { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {
   InputTriggerCandidate,
@@ -14,6 +13,7 @@ import {
 } from '@miorin/dsh-client-micro-ui/slash-command'
 import { canSaveDraft, type ClosingNote } from '../lib/notes.js'
 import { composerOpen, resolveComposer } from './composer.js'
+import type { PluginContext } from './index.js'
 import type { labels } from './labels.js'
 import type { ClosingNoteSaver } from './save.js'
 
@@ -56,7 +56,7 @@ interface Refused {
 }
 
 export interface ClosingNoteCommandDeps {
-  readonly ctx: Context
+  readonly ctx: PluginContext
   readonly notes: NoteStore
   readonly saver: ClosingNoteSaver
   readonly signal: AbortSignal

@@ -33,7 +33,8 @@ const frameSlot = 'conversation.hero.frame'
 const inputSlot = 'conversation.input.right'
 const tailSlot = 'conversation.chat.turnTail'
 
-export const inject = ['slots', 'locale', 'sessions', 'conversation']
+export const inject = ['slots', 'locale', 'sessions', 'conversation'] satisfies (keyof Context)[]
+export type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'get' | 'inject'>
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -49,7 +50,7 @@ function ClosingNoteCommandIcon({ size = 16 }: { size?: number }) {
   return <RestIcon size={size} />
 }
 
-export function apply(ctx: Context): void {
+export function apply(ctx: PluginContext): void {
   ctx.effect(() => ctx.locale.register(namespace, labels), `${namespace}: locale`)
   const notes = createNoteStore(() => window.localStorage, window)
   const lifetime = new AbortController()
@@ -60,7 +61,9 @@ export function apply(ctx: Context): void {
     t: key => commandText(key),
     icon: ClosingNoteCommandIcon,
   })
-  const commandFiber = ctx.inject?.(['inputTriggers'], scope => {
+  const commandInject = ['inputTriggers'] satisfies (keyof Context)[]
+  type CommandContext = Pick<Context, (typeof commandInject)[number] | 'effect'>
+  const commandFiber = ctx.inject?.(commandInject, (scope: CommandContext) => {
     const dispose = command.register(scope.inputTriggers)
     scope.effect?.(() => dispose, `${namespace}: command`)
   })
