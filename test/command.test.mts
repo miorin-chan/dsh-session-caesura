@@ -66,7 +66,7 @@ test('registers leading /closing-note claim command with localized search, refer
   }
   const session = {
     getSnapshot: () => ({
-      openState: 'open', removed: false, pendingSubmissions: [], subagent: null, running: false,
+      openState: 'open', removed: false, inbox: { hasUnsettled: false }, subagent: null, running: false,
     }),
   }
   const binding = { sessionId: 'session-1', ctx: app.actx, session }

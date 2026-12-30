@@ -103,7 +103,7 @@ for (const transportFirst of [true, false]) {
     const h = loaded.react.createElement.bind(loaded.react)
     const input = createObservableSource({ ...draft, draftRev: 0, queue: [] })
     const setDraft = (text: string) => input.set(prev => ({ ...prev, draft: text, draftRev: prev.draftRev + 1 }))
-    const open = { openState: 'open', removed: false, running: false, pendingSubmissions: [], subagent: null }
+    const open = { openState: 'open', removed: false, running: false, inbox: { hasUnsettled: false }, subagent: null }
     const binding = { sessionId: 's', ctx: {}, session: { getSnapshot: () => open } }
     const notices: string[] = []
     const shell = {
@@ -298,7 +298,7 @@ test('registers localized slots and keeps the rest active for the current saved 
     })
     const h = loaded.react.createElement.bind(loaded.react)
     roots = loaded.createRootManager()
-    const openSession = { openState: 'open', removed: false, running: false, pendingSubmissions: [], subagent: null }
+    const openSession = { openState: 'open', removed: false, running: false, inbox: { hasUnsettled: false }, subagent: null }
     const binding = { sessionId: 'session', ctx: {}, session: { getSnapshot: () => openSession } }
     const submissions: Array<{ text: string; attachments: unknown[]; mode: string }> = []
     let submission!: Promise<{ kind: string }>
@@ -479,6 +479,8 @@ test('registers localized slots and keeps the rest active for the current saved 
           assert.ok(!getSaveButton())
         }
         roots.act(() => { setDraftState(draft) })
+        roots.act(() => { sessionSource.set({ ...openSession, inbox: { hasUnsettled: true } }) })
+        assert.ok(!getSaveButton())
         roots.act(() => { sessionSource.set({ ...openSession, running: true }) })
         assert.ok(!getSaveButton())
         roots.act(() => { sessionSource.set({ ...openSession, running: false }) })
@@ -783,7 +785,7 @@ test('formats closing-note clocks locally and serializes quotes and references w
       ),
     })
     const roots = loaded.createRootManager()
-    const openSession = { openState: 'open', removed: false, pendingSubmissions: [], subagent: null }
+    const openSession = { openState: 'open', removed: false, inbox: { hasUnsettled: false }, subagent: null }
     const binding = { sessionId: 's1', ctx: {}, session: { getSnapshot: () => openSession } }
     const submissions: Array<{ text: string; attachments: unknown[]; mode: string }> = []
     const ctx = createTestContext({
@@ -867,7 +869,7 @@ test('hands off tooltips cleanly between native send and rest button across hove
     })
     const h = loaded.react.createElement.bind(loaded.react)
     const roots = loaded.createRootManager()
-    const openSession = { openState: 'open', removed: false, running: false, pendingSubmissions: [], subagent: null }
+    const openSession = { openState: 'open', removed: false, running: false, inbox: { hasUnsettled: false }, subagent: null }
     const ctx = createTestContext({
       services: {
         sessions: { binding: () => ({ sessionId: 's1', ctx: {}, session: { getSnapshot: () => openSession } }) },

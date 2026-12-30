@@ -44,7 +44,7 @@ async function renderNote(t: TestContext) {
   const files = installMedia(t)
   const loaded = loadClientBundle(new URL('../client.js', import.meta.url))
   const roots = loaded.createRootManager()
-  const session = { openState: 'open', removed: false, pendingSubmissions: [] as string[], subagent: null }
+  const session = { openState: 'open', removed: false, inbox: { hasUnsettled: false }, subagent: null }
   const binding = { sessionId: 's', ctx: {}, session: { getSnapshot: () => session } }
   const input = { phase: 'plain', draft: '', attachmentIds: [] }
   const notices: string[] = []
@@ -189,7 +189,7 @@ for (const change of ['profile', 'remote', 'takeover', 'new draft', 'submission'
       case 'remote': f.active.set({ ...acp, acpSessionId: 'new-id' }); break
       case 'takeover': f.active.set({ view: 'none' }); break
       case 'new draft': f.input.draft = 'working'; break
-      case 'submission': f.session.pendingSubmissions.push('other'); break
+      case 'submission': f.session.inbox.hasUnsettled = true; break
       case 'note': f.dom.localStorage.setItem(key, replacement); break
       default: f.blocked.add(change)
     }

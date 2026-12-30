@@ -121,11 +121,14 @@ interface RemoteAccessLike {
   source(kind: string, id: string, action: string): { getSnapshot(): boolean }
 }
 
+export function sessionReady(state: SessionSnapshot): boolean {
+  return state.openState === 'open' && !state.removed && state.subagent === null && !state.inbox.hasUnsettled
+}
+
 export function composerOpen(ctx: Context, { binding, conversation }: Composer, needsUpload = false): boolean {
   const { sessionId, session } = binding
-  const state = session.getSnapshot()
-  if (ctx.sessions.binding(sessionId) !== binding || state.openState !== 'open' || state.removed || state.subagent !== null
-    || state.pendingSubmissions.length > 0 || conversation.blocks.storeFor(sessionId).getSnapshot() !== undefined) return false
+  if (ctx.sessions.binding(sessionId) !== binding || !sessionReady(session.getSnapshot())
+    || conversation.blocks.storeFor(sessionId).getSnapshot() !== undefined) return false
   const access = ctx.get('remoteAccess') as RemoteAccessLike | undefined
   if (access === undefined) return true
   try {

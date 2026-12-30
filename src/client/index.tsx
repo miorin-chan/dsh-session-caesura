@@ -18,7 +18,9 @@ import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-
 import { canSaveDraft, createNoteStore, emptyComposer, hasDraft, sameDraft, type ClosingNote } from '../lib/notes.js'
 import { CLOSING_NOTE_COMMAND, createClosingNoteCommand } from './commands.js'
 import { beginNoteExit, NoteAction, NoteTime, RestIcon, UndoIcon, styles, useNoteCopy } from './appearance.js'
-import { captureNoteRecipient, composerOpen, NoteRecipientChanged, resolveComposer, restoreDraft, sendNote, withNoteLock } from './composer.js'
+import {
+  captureNoteRecipient, composerOpen, NoteRecipientChanged, resolveComposer, restoreDraft, sendNote, sessionReady, withNoteLock,
+} from './composer.js'
 import { ComposerKeyboardFrame, observePrimaryModifier, primaryModifier, useComposerSaveAnchor } from './keyboard.js'
 import { removeMedia, requireMedia } from './media.js'
 import { NoteMedia } from './note-media.js'
@@ -109,8 +111,7 @@ export function apply(ctx: Context): void {
       const append = note !== null
       const targetSeq = endSeq ?? note?.endSeq
       const running = useSession((state: SessionSnapshot) => state.running)
-      const ready = useSession((state: SessionSnapshot) => state.openState === 'open' && !state.removed
-        && state.pendingSubmissions.length === 0 && state.subagent === null)
+      const ready = useSession(sessionReady)
       const blocked = useComposerBlocked(sessionId)
       const allowed = useAccess('session/prompt')
       const input = useInput((state: InputState) => state)
@@ -192,8 +193,7 @@ export function apply(ctx: Context): void {
       const input = useInput((state: InputState) => state)
       const allowed = useAccess('session/prompt')
       const canUpload = useAccess('fileUploads/upload')
-      const ready = useSession((state: SessionSnapshot) => state.openState === 'open' && !state.removed
-        && state.pendingSubmissions.length === 0 && state.subagent === null)
+      const ready = useSession(sessionReady)
       const blocked = useComposerBlocked(sessionId)
       const available = allowed && ready && !blocked && emptyComposer(input) && (canUpload || note.attachments.length === 0)
       const [busy, setBusy] = useState(false)
