@@ -60,6 +60,7 @@ export function ComposerKeyboardFrame({ children }: PropsWithChildren) {
       const ended = compositionEnd.current
       if (card.querySelector(highlightedCandidate) !== null || target.hasAttribute('data-composer-composing')
         || (ended?.target === target && Date.now() - ended.time < 10)) return
+      if (card.hasAttribute('data-composer-expanded') && !primaryModifier(event)) return
     } else if (target !== findNativePrimaryButton(card) || (action.nativeAction && !target.hasAttribute('data-acp-primary'))) return
     const composing = card.querySelector('[data-composer-composing]') !== null
     const claimed = action.claimCommand(composing)

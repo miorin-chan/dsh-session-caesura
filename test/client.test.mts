@@ -240,6 +240,46 @@ for (const transportFirst of [true, false]) {
       editor.dispatchEvent(new window.CompositionEvent('compositionend', { bubbles: true }))
       assert.equal(enter(), false)
     })
+    // Wait past the 10 ms Safari compositionend guard before testing expanded shortcuts.
+    await new Promise(resolve => setTimeout(resolve, 15))
+    // In expanded composer mode, bare Enter always inserts a newline, matching native DSH.
+    const cardEl = tree.container.querySelector<HTMLElement>('[data-composer-card]')!
+    cardEl.setAttribute('data-composer-expanded', '')
+    roots.act(() => {
+      localStorage.removeItem(keyOf('s'))
+      dom.dispatchStorageEvent({ key: keyOf('s') })
+      setDraft('line one')
+    })
+    roots.act(() => { assert.equal(enter(), false, 'expanded bare Enter inserts newline without note') })
+    assert.equal(read(), undefined)
+    await roots.act(async () => { assert.equal(enter(mod), true, 'expanded Mod+Enter saves first note') })
+    assert.equal(read(), 'line one')
+    roots.act(() => setDraft('line two'))
+    roots.act(() => { assert.equal(enter(), false, 'expanded bare Enter inserts newline when appending') })
+    assert.equal(read(), 'line one')
+    await roots.act(async () => { assert.equal(enter(mod), true, 'expanded Mod+Enter appends when note exists') })
+    assert.equal(read(), 'line one\n\nline two')
+    // Direct un-claimed /closing-note respects expanded bare Enter as newline and saves on Mod+Enter.
+    roots.act(() => setDraft('/closing-note line three'))
+    roots.act(() => { assert.equal(enter(), false) })
+    assert.equal(read(), 'line one\n\nline two')
+    await roots.act(async () => { assert.equal(enter(mod), true) })
+    assert.equal(read(), 'line one\n\nline two\n\nline three')
+    // Claimed /closing-note and other slash commands always pass through to DSH.
+    forwarded.length = 0
+    roots.act(() => input.set({ ...input.getSnapshot(), phase: 'claimed', draft: '/closing-note note', draftRev: input.getSnapshot().draftRev + 1 }))
+    roots.act(() => { assert.equal(enter(mod), false) })
+    assert.deepEqual(forwarded, ['/closing-note note'])
+    forwarded.length = 0
+    roots.act(() => input.set({ ...input.getSnapshot(), phase: 'plain', draft: '/plan check', draftRev: input.getSnapshot().draftRev + 1 }))
+    roots.act(() => { assert.equal(enter(mod), false) })
+    assert.deepEqual(forwarded, ['/plan check'])
+    cardEl.removeAttribute('data-composer-expanded')
+    roots.act(() => {
+      localStorage.setItem(keyOf('s'), JSON.stringify({ endSeq: 1, text: before }))
+      dom.dispatchStorageEvent({ key: keyOf('s') })
+      setDraft('keep this')
+    })
     assert.equal(read(), before)
     assert.equal(input.getSnapshot().draft, 'keep this')
     forwarded.length = 0

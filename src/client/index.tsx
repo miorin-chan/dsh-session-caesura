@@ -150,10 +150,12 @@ export function apply(ctx: PluginContext): void {
       const claimCommand = useCallback((composing = false) => saver.busy(sessionId)
         || (!composing && command.takeDirect(sessionId)) || directCandidate, [sessionId, directCandidate])
       const nativeAction = running ? blocked || !hasDraft(input) : !hasDraft(input) && (canContinue || input.queue.length > 0)
-      const showRest = append ? allowed && !nativeAction && input.phase !== 'sending' : available && (modHeld || saving === sessionId)
+      const showRest = append
+        ? allowed && !nativeAction && input.phase !== 'sending'
+        : !slashInput && available && (modHeld || saving === sessionId)
       const { anchor, card } = useComposerSaveAnchor({
         append: append && !slashInput, nativeAction, save, claimCommand,
-        intercept: directCandidate || (append ? showRest && hasDraft(input) && !slashInput : available),
+        intercept: directCandidate || (!slashInput && (append ? showRest && hasDraft(input) : available)),
       })
       const restButton = useRef<HTMLButtonElement>(null)
       const currentFeedback = feedback?.sessionId === sessionId ? feedback : null
